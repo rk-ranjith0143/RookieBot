@@ -1650,8 +1650,23 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         # Events Cog Commands (Welcome & Leave configuration)
         # -------------------------------------------------------------
         events_cog = self.bot.get_cog("Events")
+        guild.system_channel = channel
+        channel.send.reset_mock()
+        await events_cog.on_guild_join(guild)
+        channel.send.assert_called()
+
         await events_cog.setwelcome.callback(events_cog, interaction, channel=channel, custom_message="Welcome {user}!")
         await events_cog.setleave.callback(events_cog, interaction, channel=channel, custom_message="Bye {username}!")
+        await events_cog.on_member_join(user)
+        await events_cog.on_member_remove(user)
+
+        # Prefix error handler ignores unknown commands silently and formats MissingPermissions
+        mock_ctx = MagicMock()
+        mock_ctx.send = AsyncMock()
+        await self.bot.on_command_error(mock_ctx, discord.ext.commands.CommandNotFound("nope"))
+        mock_ctx.send.assert_not_called()
+        await self.bot.on_command_error(mock_ctx, discord.ext.commands.MissingPermissions(["administrator"]))
+        mock_ctx.send.assert_called_once()
 
         # -------------------------------------------------------------
         # Sticky Cog Commands

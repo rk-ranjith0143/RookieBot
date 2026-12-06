@@ -1,3 +1,4 @@
+import os
 from typing import Optional
 
 import discord
@@ -8,26 +9,75 @@ from database import get_guild_settings, update_guild_setting
 
 
 class Events(commands.Cog):
-    """Global event listeners, customizable welcome & leave cards, and member greetings."""
+    """Global event listeners, onboarding cards, customizable welcome & leave cards."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    async def _update_presence(self):
+        """Update bot status to show live server count and help entry point."""
+        guild_count = len(self.bot.guilds)
+        server_word = "server" if guild_count == 1 else "servers"
+        activity = discord.Activity(
+            type=discord.ActivityType.watching,
+            name=f"/help • {guild_count} {server_word}",
+        )
+        try:
+            await self.bot.change_presence(activity=activity)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_ready(self):
         """Fires when bot is connected and ready."""
         print(f"Logged in as {self.bot.user} (ID: {self.bot.user.id})")
+        await self._update_presence()
+        print(f"RookieBot is ready across {len(self.bot.guilds)} server(s)!")
 
-        # Automatically sync commands to all connected guilds for instant availability
-        for guild in self.bot.guilds:
-            try:
-                self.bot.tree.copy_global_to(guild=guild)
-                synced = await self.bot.tree.sync(guild=guild)
-                print(f"✅ Instantly synced {len(synced)} slash commands to guild: {guild.name} ({guild.id})")
-            except Exception as e:
-                print(f"⚠️ Could not guild-sync to {guild.name}: {e}")
+    @commands.Cog.listener()
+    async def on_guild_join(self, guild: discord.Guild):
+        """Update live server count and send a clean quick-start guide on server join."""
+        await self._update_presence()
 
-        print("Rookie is ready and operational!")
+        target = guild.system_channel
+        if not target or not guild.me or not target.permissions_for(guild.me).send_messages:
+            target = next(
+                (
+                    ch
+                    for ch in guild.text_channels
+                    if guild.me and ch.permissions_for(guild.me).send_messages and ch.permissions_for(guild.me).embed_links
+                ),
+                None,
+            )
+        if not target:
+            return
+
+        web_url = os.getenv("WEB_BASE_URL", "").strip()
+        web_line = f"\n🌐 **Web Dashboard:** {web_url}" if web_url else ""
+        embed = discord.Embed(
+            title="🚀 Thanks for adding RookieBot!",
+            description=(
+                "Configure everything in under 1 minute using `/settings` (or in your browser).\n\n"
+                "**⚡ Quick Start:**\n"
+                "• `/settings` — Toggle AutoMod shields & bind Mod-Logs, Welcome & Suggestions channels\n"
+                "• `/help` *(or `!help`)* — Browse all **79 slash commands**\n"
+                "• `/ticketsetup`, `/verifysetup`, `/counting setup` — Launch community panels\n\n"
+                "**📌 Important Role Tip:** Drag the **RookieBot** role above your member/VIP roles in "
+                "**Server Settings → Roles** so self-roles & moderation work smoothly."
+                f"{web_line}\n📚 **Wiki:** https://github.com/rk-ranjith0143/RookieBot/wiki"
+            ),
+            color=0x5865F2,
+            timestamp=discord.utils.utcnow(),
+        )
+        try:
+            await target.send(embed=embed)
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+
+    @commands.Cog.listener()
+    async def on_guild_remove(self, guild: discord.Guild):
+        """Keep live server count accurate when leaving a server."""
+        await self._update_presence()
 
     @app_commands.command(name="setwelcome", description="Configure automated welcome greetings and custom channel")
     @app_commands.describe(
@@ -111,23 +161,12 @@ class Events(commands.Cog):
         guild = member.guild
         settings = await get_guild_settings(guild.id)
 
-        target_channel = None
         custom_cid = settings.get("welcome_channel_id")
-        if custom_cid:
-            target_channel = guild.get_channel(custom_cid)
+        if not custom_cid:
+            return
 
-        # Fallback channel selection if no custom channel is set
+        target_channel = guild.get_channel(custom_cid)
         if not target_channel or not target_channel.permissions_for(guild.me).send_messages:
-            target_channel = guild.system_channel
-
-        if not target_channel or not target_channel.permissions_for(guild.me).send_messages:
-            common_names = ("welcome", "welcomes", "general", "lobby", "chat")
-            for channel in guild.text_channels:
-                if channel.name.lower() in common_names and channel.permissions_for(guild.me).send_messages:
-                    target_channel = channel
-                    break
-
-        if not target_channel:
             return
 
         custom_tpl = settings.get("welcome_message")
