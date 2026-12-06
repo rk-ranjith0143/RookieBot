@@ -262,11 +262,15 @@ RookieBot/
 │   ├── utility.py       # /serverinfo, /userinfo, /avatar, /snipe, /editsnipe, !ping, !sync
 │   ├── verification.py  # 1-click verification gate & persistent button (/verifysetup)
 │   └── warns.py         # Infraction tracking & auto-escalation (/warn, /warnings)
+├── web/
+│   ├── __init__.py      # Web Dashboard package
+│   └── app.py           # Discord OAuth2 Web Dashboard & Landing Page
 ├── wiki/
 │   └── README.md        # Step-by-step Discord command tutorials (21 modules)
 ├── bot.py               # Main bot launcher and dynamic extension loader
 ├── database.py          # Asynchronous SQLite multi-tenant data layer & licensing
-├── test_bot.py          # Comprehensive 82-test automated test suite
+├── test_bot.py          # Comprehensive 84-test automated test suite
+├── ORACLE_WEB_SETUP.md  # Free DuckDNS HTTPS + Oracle Cloud Web Dashboard guide
 ├── MONETIZATION.md      # SaaS, Stripe, and B2B Retainer playbook
 ├── Dockerfile           # Optimized production container
 ├── docker-compose.yml   # 24/7 background service orchestration
@@ -286,12 +290,13 @@ The bot includes an automated unit test suite that validates all 31 Cogs, 79 sla
 python test_bot.py -v
 ```
 
-All 82 test cases pass with a 100% success rate:
+All 84 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
 - ✅ 79 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)
 - ✅ AutoMod regex link interception & anti-spam detection
 - ✅ UI views & button custom IDs (Tickets, Roles, Suggestions, Premium, Help, Verification)
+- ✅ Discord OAuth2 Web Dashboard routes, CSRF & SQLite settings persistence
 - ✅ End-to-end slash command callback runtime execution
 
 ---

@@ -7,3 +7,15 @@ services:
       - .env
     volumes:
       - ./data:/app/data
+
+  rookie-web:
+    build: .
+    container_name: rookie_web
+    command: python -m web.app
+    restart: always
+    env_file:
+      - .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data

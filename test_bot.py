@@ -1077,6 +1077,62 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await database.remove_bad_word(guild_id, "scamlink"))
         self.assertEqual(await database.get_bad_words(guild_id), ["free nitro"])
 
+    async def test_web_dashboard_routes_and_settings_save(self):
+        """Verify web landing page, health endpoint, signed OAuth session, and SQLite settings save."""
+        import aiohttp.test_utils
+        from web.app import RookieWebDashboard, SESSION_COOKIE_NAME, sign_payload, verify_payload, _get_config
+
+        cfg = _get_config()
+        token = sign_payload(
+            {
+                "user": {"id": "111", "username": "Owner"},
+                "guilds": [{"id": "445566", "name": "Test Guild", "icon": None}],
+                "csrf": "csrf_tok_123",
+            },
+            cfg["session_secret"],
+        )
+        decoded = verify_payload(token, cfg["session_secret"])
+        self.assertIsNotNone(decoded)
+        self.assertIsNone(verify_payload(token + "tamper", cfg["session_secret"]))
+
+        dash = RookieWebDashboard()
+        dash._discord_bot_get = AsyncMock(return_value=[{"id": "990011", "name": "mod-logs", "type": 0, "position": 0}])
+
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            home_resp = await client.get("/")
+            self.assertEqual(home_resp.status, 200)
+            self.assertIn("RookieBot", await home_resp.text())
+
+            health_resp = await client.get("/health")
+            self.assertEqual(health_resp.status, 200)
+            self.assertEqual((await health_resp.json())["status"], "ok")
+
+            client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
+            guild_resp = await client.get("/dashboard/445566")
+            self.assertEqual(guild_resp.status, 200)
+            self.assertIn("Test Guild", await guild_resp.text())
+
+            post_resp = await client.post(
+                "/dashboard/445566",
+                data={
+                    "csrf": "csrf_tok_123",
+                    "anti_spam": "1",
+                    "mod_log_channel_id": "990011",
+                    "welcome_message": "Welcome aboard!",
+                },
+                allow_redirects=False,
+            )
+            self.assertEqual(post_resp.status, 302)
+
+            forbidden_resp = await client.get("/dashboard/999999")
+            self.assertEqual(forbidden_resp.status, 403)
+
+        saved = await database.get_guild_settings(445566)
+        self.assertEqual(saved["anti_invite"], 0)
+        self.assertEqual(saved["anti_spam"], 1)
+        self.assertEqual(saved["mod_log_channel_id"], 990011)
+        self.assertEqual(saved["welcome_message"], "Welcome aboard!")
+
     # -----------------------------------------------------------------------
     # 4. UI Components, Colors, and Views
     # -----------------------------------------------------------------------

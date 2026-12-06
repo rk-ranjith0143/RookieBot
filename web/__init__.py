@@ -1,0 +1,1 @@
+"""RookieBot Web Dashboard package."""
