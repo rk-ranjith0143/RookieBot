@@ -17,8 +17,9 @@ All everyday server utilities, profile lookup cards, interactive announcement em
 10. [`/hello`](#-hello) — Friendly greeting
 11. [`/snipe`](#-snipe) — Recover recently deleted messages in a channel
 12. [`/editsnipe`](#-editsnipe) — View before/after text of recently edited messages
-13. [`!ping`](#-ping-prefix-command) — Check bot latency in milliseconds
-14. [`!sync`](#-sync-prefix-command) — Force-sync slash commands *(Admin)*
+13. [`!help`](#-help-prefix-command) — Open interactive help menu via `!` prefix
+14. [`!ping`](#-ping-prefix-command) — Check bot latency in milliseconds
+15. [`!sync`](#-sync-prefix-command) — Force-sync slash commands *(Admin)*
 
 ---
 
@@ -245,6 +246,12 @@ Shows the **Before** and **After** content of the most recently edited message i
   └─────────────────────────────────────────────────────────────┘
   ```
 * *If nothing is cached:* `ℹ️ Nothing recently edited in this channel to snipe.`
+
+---
+
+## 📖 `!help` *(Prefix Command)*
+
+Opens the exact same interactive **RookieBot Command Directory** embed and category dropdown when typing `!help` in chat.
 
 ---
 

@@ -235,8 +235,8 @@ class Premium(commands.Cog):
         default_permissions=discord.Permissions(administrator=True),
     )
 
-    def _is_authorized_owner(self, interaction: discord.Interaction) -> bool:
-        """Check if caller is the bot application owner or matching BOT_OWNER_ID."""
+    async def _is_authorized_owner(self, interaction: discord.Interaction) -> bool:
+        """Check if caller is the bot application owner, Team member, or matching BOT_OWNER_ID."""
         owner_id_env = os.getenv("BOT_OWNER_ID")
         if owner_id_env and str(interaction.user.id) == owner_id_env.strip():
             return True
@@ -244,8 +244,15 @@ class Premium(commands.Cog):
             return True
         if self.bot.owner_ids and interaction.user.id in self.bot.owner_ids:
             return True
-        # Allow guild administrator in local testing if no owner configured
-        return interaction.user.guild_permissions.administrator
+        if self.bot.user is not None:
+            try:
+                if await self.bot.is_owner(interaction.user):
+                    return True
+            except Exception:
+                pass
+            return False
+        # Allow guild administrator only in offline unit testing when bot.user is None
+        return bool(interaction.user.guild_permissions.administrator)
 
     @license_group.command(name="generate", description="Generate a new Premium license key to sell or assign")
     @app_commands.describe(
@@ -258,7 +265,7 @@ class Premium(commands.Cog):
         duration_days: int = 30,
         note: Optional[str] = None,
     ):
-        if not self._is_authorized_owner(interaction):
+        if not await self._is_authorized_owner(interaction):
             await interaction.response.send_message("❌ Only bot administrators can generate license keys.", ephemeral=True)
             return
 
@@ -281,7 +288,7 @@ class Premium(commands.Cog):
     @license_group.command(name="revoke", description="Revoke Premium tier from a specific server")
     @app_commands.describe(guild_id="The numeric Discord Server ID to downgrade")
     async def license_revoke(self, interaction: discord.Interaction, guild_id: str):
-        if not self._is_authorized_owner(interaction):
+        if not await self._is_authorized_owner(interaction):
             await interaction.response.send_message("❌ Only bot administrators can revoke licenses.", ephemeral=True)
             return
 
@@ -299,7 +306,7 @@ class Premium(commands.Cog):
 
     @license_group.command(name="list", description="List recently created license keys and redemption status")
     async def license_list(self, interaction: discord.Interaction):
-        if not self._is_authorized_owner(interaction):
+        if not await self._is_authorized_owner(interaction):
             await interaction.response.send_message("❌ Only bot administrators can view license keys.", ephemeral=True)
             return
 

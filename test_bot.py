@@ -202,8 +202,9 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         )
 
     def test_prefix_commands_registered(self):
-        """Verify classic prefix commands (!ping, !sync)."""
+        """Verify classic prefix commands (!help, !ping, !sync)."""
         registered = {cmd.name for cmd in self.bot.commands}
+        self.assertIn("help", registered)
         self.assertIn("ping", registered)
         self.assertIn("sync", registered)
 

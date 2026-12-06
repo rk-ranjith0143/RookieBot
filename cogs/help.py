@@ -288,6 +288,13 @@ class Help(commands.Cog):
         embed = view.children[0].get_category_embed("overview", interaction)
         await interaction.response.send_message(embed=embed, view=view)
 
+    @commands.command(name="help")
+    async def prefix_help(self, ctx: commands.Context):
+        """Show RookieBot's interactive command directory via prefix command."""
+        view = HelpView()
+        embed = view.children[0].get_category_embed("overview")
+        await ctx.send(embed=embed, view=view)
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Help(bot))

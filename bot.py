@@ -23,7 +23,12 @@ class RookieBot(commands.Bot):
             name="over your server | /premium",
         )
 
-        super().__init__(command_prefix="!", intents=intents, activity=activity)
+        super().__init__(
+            command_prefix="!",
+            intents=intents,
+            activity=activity,
+            help_command=None,
+        )
 
     async def setup_hook(self):
         """Asynchronous initialization hook called before the bot connects."""
