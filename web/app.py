@@ -14,6 +14,8 @@ from aiohttp import web
 from dotenv import load_dotenv
 
 import database
+from cogs.reminders import parse_time_string
+from cogs.scheduler import format_interval_human
 
 load_dotenv()
 
@@ -243,6 +245,40 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
       margin-bottom: 10px;
     }}
     .toggle-row input {{ width: 18px; height: 18px; accent-color: var(--accent); }}
+    .chip {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 0.85rem;
+      margin: 4px 6px 4px 0;
+    }}
+    .chip button {{
+      background: none;
+      border: none;
+      color: var(--red);
+      cursor: pointer;
+      font-weight: 800;
+      padding: 0 2px;
+    }}
+    .guild-head {{ display: flex; align-items: center; gap: 12px; }}
+    .guild-icon {{
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      flex-shrink: 0;
+      overflow: hidden;
+    }}
+    .guild-icon img {{ width: 100%; height: 100%; object-fit: cover; }}
+    .btn-danger {{ background: rgba(237,66,69,0.18); border-color: rgba(237,66,69,0.5); color: #ff8e90; }}
     .footer {{
       border-top: 1px solid var(--border);
       padding: 24px 20px;
@@ -257,6 +293,7 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
   <nav class="nav">
     <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 79 Commands</span></a>
     <div class="nav-links">
+      <a class="btn btn-ghost" href="/commands">Commands</a>
       <a class="btn btn-ghost" href="https://github.com/rk-ranjith0143/RookieBot/wiki" target="_blank" rel="noopener">Wiki</a>
       {nav_right}
     </div>
@@ -285,6 +322,7 @@ class RookieWebDashboard:
         self.app.add_routes(
             [
                 web.get("/", self.home),
+                web.get("/commands", self.commands_page),
                 web.get("/health", self.health),
                 web.get("/login", self.login),
                 web.get("/callback", self.callback),
@@ -292,6 +330,9 @@ class RookieWebDashboard:
                 web.get("/dashboard", self.dashboard_home),
                 web.get("/dashboard/{guild_id}", self.dashboard_guild_get),
                 web.post("/dashboard/{guild_id}", self.dashboard_guild_post),
+                web.post("/dashboard/{guild_id}/words", self.dashboard_words_post),
+                web.post("/dashboard/{guild_id}/counting", self.dashboard_counting_post),
+                web.post("/dashboard/{guild_id}/schedules", self.dashboard_schedules_post),
             ]
         )
 
@@ -318,6 +359,85 @@ class RookieWebDashboard:
 
     async def health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "rookie-web"})
+
+    async def commands_page(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        session = self._get_session(request, cfg)
+        sections = [
+            ("🛡️ Security, Moderation & AutoMod", [
+                ("/kick", "Kick a member with hierarchy check & DM alert"),
+                ("/ban", "Permanently ban a user with optional message purge"),
+                ("/tempban", "Temporarily ban a user (e.g. 2h, 7d) with auto-unban"),
+                ("/unban", "Unban a user by their numeric Discord ID"),
+                ("/timeout / /untimeout", "Mute or unmute a member (up to 28 days)"),
+                ("/clear", "Bulk delete up to 100 messages (optional user filter)"),
+                ("/slowmode / /lock / /unlock", "Control channel slowmode or lock channels during raids"),
+                ("/warn / /warnings / /delwarn / /clearwarns", "Track warnings with 3 / 5 / 7 auto-escalation"),
+                ("/automod status / toggle / word", "5 protection shields & custom word blacklist"),
+                ("/verifysetup / /verifystatus / /verifyremove", "1-click green Verify button gate"),
+            ]),
+            ("⚙️ Setup, Logs & Roles", [
+                ("/settings", "All-in-one interactive server dashboard inside Discord"),
+                ("/setlogs / /setwelcome / /setleave", "Audit logs (10 events) & custom join/leave cards"),
+                ("/ticketsetup", "Private support tickets with Claim button & .txt transcripts"),
+                ("/apply setup / status / disable", "Custom 5-question modal staff applications with Accept/Deny"),
+                ("/rolepanel / /rolemenu", "Persistent button panels & exclusive dropdown role menus"),
+                ("/reactionrole add / remove / list", "Classic emoji reaction roles persisted in SQLite"),
+                ("/temprole / /role / /autorole", "Timed auto-expiring roles, manual toggle & join auto-roles"),
+                ("/serverstats setup / refresh / remove", "Live Total, Human & Bot voice counters"),
+            ]),
+            ("📈 Leveling, Economy & Community", [
+                ("/rank / /leaderboard / /levelrole", "Chat XP (15-25) & anti-AFK Voice XP (10-20/min) + role rewards"),
+                ("/balance / /richest / /daily / /work / /pay", "Server wallets, daily rewards, career shifts & transfers"),
+                ("/coinflip / /slots / /rob", "Coin flip, 3-reel slots (up to 10x), and heist minigame"),
+                ("/shop view / add / remove / /buy / /inventory", "Buy custom role perks and items with server coins"),
+                ("/counting setup / stats / leaderboard / disable", "Collaborative counting channel with safe math"),
+                ("/giveaway start / list / end / reroll", "Restart-safe timed giveaways with winner rerolls"),
+                ("/birthday set / view / upcoming / setup", "Birthday calendar & automated celebrations"),
+                ("/invites / /inviteleaderboard / /invitebonus", "Real-time invite tracking & leaver deduction"),
+                ("/suggest / /suggeststatus / /starboard / /poll", "Voting suggestions, starboard & up to 10-option polls"),
+            ]),
+            ("🧰 Utilities, Automation & Premium", [
+                ("/schedule add / list / toggle / remove", "Recurring scheduled channel announcements (1m to 30d)"),
+                ("/tag add / get / list / delete", "Custom FAQ tags with real-time autocomplete"),
+                ("/sticky set / remove", "Bottom-pinned channel notices"),
+                ("/autoresponder add / list / delete", "Keyword auto-replies (exact or substring match)"),
+                ("/tempvc setup / /vc lock / unlock / limit / name", "Join-to-Create dynamic voice channels"),
+                ("/snipe / /editsnipe", "Recover up to 10 recent deleted or edited messages per channel"),
+                ("/remindme / /afk / /embed", "Timers, AFK auto-replies & modal announcement builder"),
+                ("/serverinfo / /userinfo / /avatar / /roll / /8ball", "Server/member diagnostics and fun utilities"),
+                ("/help / !help / !ping / !sync", "Interactive help directory, latency & admin slash sync"),
+                ("/premium / /redeem / /license", "Free Tier overview, $1/mo Premium upgrade & license keys"),
+            ]),
+        ]
+
+        cards_html = []
+        for title, items in sections:
+            rows = "".join(
+                f'<div class="toggle-row cmd-item" data-search="{_esc(cmd.lower() + " " + desc.lower())}">'
+                f'<code>{_esc(cmd)}</code><span class="muted" style="text-align:right;max-width:62%;">{_esc(desc)}</span></div>'
+                for cmd, desc in items
+            )
+            cards_html.append(f'<div class="card" style="margin-bottom:18px;"><h3>{title}</h3>{rows}</div>')
+
+        body = f"""
+        <h2 style="margin-top:0;">📚 RookieBot Command Directory</h2>
+        <p class="muted" style="margin-bottom:16px;">All <strong>79 slash commands</strong> and prefix commands (<strong>125</strong> total workflows).</p>
+        <input id="cmdFilter" type="text" placeholder="Search commands (e.g. tempban, reactionrole, slots, counting)..." oninput="filterCmds(this.value)" />
+        {"".join(cards_html)}
+        <script>
+        function filterCmds(q) {{
+          q = q.toLowerCase().trim();
+          document.querySelectorAll('.cmd-item').forEach(function(el) {{
+            el.style.display = (!q || el.dataset.search.indexOf(q) !== -1) ? 'flex' : 'none';
+          }});
+        }}
+        </script>
+        """
+        return web.Response(
+            text=_page_shell("Commands", body, session=session, client_id=cfg["client_id"]),
+            content_type="text/html",
+        )
 
     async def home(self, request: web.Request) -> web.Response:
         cfg = _get_config()
@@ -487,6 +607,13 @@ class RookieWebDashboard:
         for g in guilds:
             gid = g["id"]
             gname = _esc(g["name"])
+            icon_hash = g.get("icon")
+            if icon_hash:
+                icon_html = f'<div class="guild-icon"><img src="https://cdn.discordapp.com/icons/{_esc(gid)}/{_esc(icon_hash)}.png?size=128" alt="" /></div>'
+            else:
+                initials = _esc("".join(w[0].upper() for w in str(g["name"]).split()[:2]) or "RB")
+                icon_html = f'<div class="guild-icon">{initials}</div>'
+
             bot_guild = await self._discord_bot_get(f"/guilds/{gid}", cfg)
             if bot_guild:
                 action = f'<a class="btn btn-primary" href="/dashboard/{gid}">⚙️ Manage Server</a>'
@@ -500,7 +627,7 @@ class RookieWebDashboard:
                 f"""
                 <div class="card">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-                    <h3>{gname}</h3>
+                    <div class="guild-head">{icon_html}<h3>{gname}</h3></div>
                     {badge}
                   </div>
                   <p class="muted" style="margin-bottom:14px;">ID: <code>{_esc(gid)}</code></p>
@@ -545,6 +672,8 @@ class RookieWebDashboard:
         bad_words = await database.get_bad_words(gid)
         schedules = await database.get_guild_scheduled_messages(gid)
         reaction_roles = await database.get_reaction_roles_by_guild(gid)
+        top_xp = await database.get_top_leaderboard(gid, limit=5)
+        top_eco = await database.get_top_balances(gid, limit=5)
 
         channels_raw = await self._discord_bot_get(f"/guilds/{gid}/channels", cfg) or []
         text_channels = sorted(
@@ -566,12 +695,53 @@ class RookieWebDashboard:
             return "\n".join(opts)
 
         saved_banner = '<div class="alert">✅ Settings saved to RookieBot SQLite database! Changes take effect immediately.</div>' if request.query.get("saved") == "1" else ""
+        error_msg = request.query.get("err", "")
+        err_banner = f'<div class="alert alert-warn">⚠️ {_esc(error_msg)}</div>' if error_msg else ""
         prem_pill = '<span class="pill pill-gold">⭐ Premium Active</span>' if gs.get("is_premium") else '<span class="pill pill-muted">🆓 Free Tier</span>'
 
         def _chk(key: str) -> str:
             return " checked" if gs.get(key, 1) else ""
 
         csrf = _esc(session.get("csrf", ""))
+        words_html = "".join(
+            f'<form method="post" action="/dashboard/{_esc(gid_str)}/words" style="display:inline;">'
+            f'<input type="hidden" name="csrf" value="{csrf}" />'
+            f'<input type="hidden" name="action" value="remove" />'
+            f'<input type="hidden" name="word" value="{_esc(w)}" />'
+            f'<span class="chip">{_esc(w)} <button type="submit" title="Remove">×</button></span></form>'
+            for w in bad_words
+        ) or '<span class="muted">No blacklisted words added yet.</span>'
+
+        sched_rows = "".join(
+            f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
+            f'<div><strong>#{s["id"]} {_esc(s["title"][:40])}</strong> '
+            f'<span class="muted">(Every {format_interval_human(int(s["interval_seconds"]))} • {"🟢 Active" if s["is_enabled"] else "⏸️ Paused"})</span><br />'
+            f'<span class="muted">{_esc(s["message"][:90])}</span></div>'
+            f'<div style="display:flex;gap:8px;">'
+            f'<form method="post" action="/dashboard/{_esc(gid_str)}/schedules">'
+            f'<input type="hidden" name="csrf" value="{csrf}" />'
+            f'<input type="hidden" name="action" value="toggle" />'
+            f'<input type="hidden" name="schedule_id" value="{s["id"]}" />'
+            f'<input type="hidden" name="enabled" value="{"0" if s["is_enabled"] else "1"}" />'
+            f'<button type="submit" class="btn btn-secondary">{"Pause" if s["is_enabled"] else "Resume"}</button></form>'
+            f'<form method="post" action="/dashboard/{_esc(gid_str)}/schedules">'
+            f'<input type="hidden" name="csrf" value="{csrf}" />'
+            f'<input type="hidden" name="action" value="delete" />'
+            f'<input type="hidden" name="schedule_id" value="{s["id"]}" />'
+            f'<button type="submit" class="btn btn-danger">Delete</button></form></div></div>'
+            for s in schedules
+        ) or '<p class="muted">No recurring announcements scheduled yet.</p>'
+
+        xp_rows = "".join(
+            f'<div class="toggle-row"><span>#{i + 1} User <code>{r["user_id"]}</code></span><strong>Lv {r["level"]} ({r["xp"]} XP)</strong></div>'
+            for i, r in enumerate(top_xp)
+        ) or '<p class="muted">No XP recorded yet.</p>'
+
+        eco_rows = "".join(
+            f'<div class="toggle-row"><span>#{i + 1} User <code>{r["user_id"]}</code></span><strong>🪙 {r["balance"]}</strong></div>'
+            for i, r in enumerate(top_eco)
+        ) or '<p class="muted">No economy balances recorded yet.</p>'
+
         body = f"""
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
           <div>
@@ -580,7 +750,7 @@ class RookieWebDashboard:
           </div>
           <div>{prem_pill}</div>
         </div>
-        {saved_banner}
+        {saved_banner}{err_banner}
 
         <div class="grid">
           <div class="card"><h3>🔢 Counting Streak</h3><p>{counting['current_count'] if counting else 'Disabled'} (High: {counting['high_score'] if counting else 0})</p></div>
@@ -589,7 +759,7 @@ class RookieWebDashboard:
           <div class="card"><h3>🗓️ Schedules</h3><p>{len(schedules)} recurring announcements</p></div>
         </div>
 
-        <form method="post" action="/dashboard/{_esc(gid_str)}" class="card">
+        <form method="post" action="/dashboard/{_esc(gid_str)}" class="card" style="margin-bottom:20px;">
           <input type="hidden" name="csrf" value="{csrf}" />
           <h3>🛡️ AutoMod Protection Shields</h3>
           <div class="toggle-row"><span>🔗 Anti-Invite Links</span><input type="checkbox" name="anti_invite" value="1"{_chk('anti_invite')} /></div>
@@ -619,29 +789,83 @@ class RookieWebDashboard:
 
           <button type="submit" class="btn btn-primary">💾 Save Server Settings</button>
         </form>
+
+        <div class="grid">
+          <div class="card">
+            <h3>🤬 Custom Word Blacklist</h3>
+            <form method="post" action="/dashboard/{_esc(gid_str)}/words" style="display:flex;gap:8px;align-items:flex-start;">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <input type="hidden" name="action" value="add" />
+              <input type="text" name="word" placeholder="Add blocked word or phrase..." maxlength="60" required style="margin-bottom:0;" />
+              <button type="submit" class="btn btn-primary">Add</button>
+            </form>
+            <div style="margin-top:12px;">{words_html}</div>
+          </div>
+
+          <div class="card">
+            <h3>🔢 Counting Minigame Setup</h3>
+            <form method="post" action="/dashboard/{_esc(gid_str)}/counting">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <input type="hidden" name="action" value="set" />
+              <label for="counting_channel_id">Counting Channel</label>
+              <select id="counting_channel_id" name="channel_id">{_channel_options(counting.get('channel_id') if counting else None)}</select>
+              <div class="toggle-row"><span>🧮 Allow Safe Math (e.g. 40+2)</span><input type="checkbox" name="allow_math" value="1"{' checked' if (not counting or counting.get('allow_math', 1)) else ''} /></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="submit" class="btn btn-primary">Save Counting</button>
+              </div>
+            </form>
+            {f'<form method="post" action="/dashboard/{_esc(gid_str)}/counting" style="margin-top:10px;"><input type="hidden" name="csrf" value="{csrf}" /><input type="hidden" name="action" value="disable" /><button type="submit" class="btn btn-danger">Disable Counting</button></form>' if counting else ''}
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:20px;">
+          <h3>🗓️ Recurring Scheduled Announcements</h3>
+          {sched_rows}
+          <form method="post" action="/dashboard/{_esc(gid_str)}/schedules" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
+            <input type="hidden" name="csrf" value="{csrf}" />
+            <input type="hidden" name="action" value="add" />
+            <label for="sched_channel_id">Target Channel</label>
+            <select id="sched_channel_id" name="channel_id" required>{_channel_options(None)}</select>
+            <label for="sched_interval">Interval (1m to 30d — e.g. 30m, 6h, 1d)</label>
+            <input id="sched_interval" type="text" name="interval" placeholder="1d" required maxlength="12" />
+            <label for="sched_title">Embed Title</label>
+            <input id="sched_title" type="text" name="title" placeholder="📢 Scheduled Announcement" maxlength="180" />
+            <label for="sched_message">Announcement Message</label>
+            <textarea id="sched_message" name="message" rows="3" placeholder="Reminder: read #rules and invite your friends!" required maxlength="1800"></textarea>
+            <button type="submit" class="btn btn-primary">➕ Add Schedule</button>
+          </form>
+        </div>
+
+        <div class="grid">
+          <div class="card"><h3>📈 Top 5 Server XP</h3>{xp_rows}</div>
+          <div class="card"><h3>🪙 Top 5 Richest Wallets</h3>{eco_rows}</div>
+        </div>
         """
         return web.Response(
             text=_page_shell(guild_meta["name"], body, session=session, client_id=cfg["client_id"]),
             content_type="text/html",
         )
 
-    async def dashboard_guild_post(self, request: web.Request) -> web.Response:
-        cfg = _get_config()
+    async def _authorize_guild_post(self, request: web.Request, cfg: Dict[str, str]):
         session = self._get_session(request, cfg)
         if not session:
             raise web.HTTPFound("/login")
 
         gid_str = request.match_info["guild_id"]
         if not gid_str.isdigit():
-            return web.Response(text="Invalid server ID.", status=400)
+            raise web.HTTPBadRequest(text="Invalid server ID.")
         if not self._find_authorized_guild(session, gid_str):
-            return web.Response(text="Forbidden: you do not manage this server.", status=403)
+            raise web.HTTPForbidden(text="Forbidden: you do not manage this server.")
 
         form = await request.post()
         if not hmac.compare_digest(str(form.get("csrf", "")), str(session.get("csrf", ""))):
-            return web.Response(text="Invalid CSRF token.", status=403)
+            raise web.HTTPForbidden(text="Invalid CSRF token.")
+        return session, int(gid_str), form
 
-        gid = int(gid_str)
+    async def dashboard_guild_post(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+
         for shield in ("anti_invite", "anti_spam", "anti_mass_mention", "anti_word_filter", "anti_raid"):
             await database.update_guild_setting(gid, shield, 1 if form.get(shield) == "1" else 0)
 
@@ -653,7 +877,67 @@ class RookieWebDashboard:
             raw_msg = str(form.get(msg_key, "")).strip()[:500]
             await database.update_guild_setting(gid, msg_key, raw_msg or None)
 
-        raise web.HTTPFound(f"/dashboard/{gid_str}?saved=1")
+        raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
+
+    async def dashboard_words_post(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+        action = str(form.get("action", "")).strip()
+        word = str(form.get("word", "")).strip().lower()[:60]
+        if action == "add" and word:
+            existing = await database.get_bad_words(gid)
+            if len(existing) >= 100:
+                raise web.HTTPFound(f"/dashboard/{gid}?err=Blacklist+limit+reached+(100+max).")
+            await database.add_bad_word(gid, word, 0)
+        elif action == "remove" and word:
+            await database.remove_bad_word(gid, word)
+        raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
+
+    async def dashboard_counting_post(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+        action = str(form.get("action", "")).strip()
+        if action == "disable":
+            await database.disable_counting_channel(gid)
+        else:
+            raw_ch = str(form.get("channel_id", "")).strip()
+            if not raw_ch.isdigit():
+                raise web.HTTPFound(f"/dashboard/{gid}?err=Please+select+a+valid+Counting+channel.")
+            await database.set_counting_channel(gid, int(raw_ch), allow_math=form.get("allow_math") == "1")
+        raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
+
+    async def dashboard_schedules_post(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        session, gid, form = await self._authorize_guild_post(request, cfg)
+        action = str(form.get("action", "")).strip()
+        if action == "add":
+            raw_ch = str(form.get("channel_id", "")).strip()
+            interval_sec = parse_time_string(str(form.get("interval", "")))
+            msg = str(form.get("message", "")).strip()[:1800]
+            title = (str(form.get("title", "")).strip() or "📢 Scheduled Announcement")[:180]
+            if not raw_ch.isdigit():
+                raise web.HTTPFound(f"/dashboard/{gid}?err=Please+pick+a+target+channel+for+the+schedule.")
+            if interval_sec < 60 or interval_sec > 86400 * 30 or not msg:
+                raise web.HTTPFound(f"/dashboard/{gid}?err=Interval+must+be+between+1m+and+30d+and+message+cannot+be+empty.")
+            uid = int(session["user"]["id"]) if str(session.get("user", {}).get("id", "")).isdigit() else 0
+            await database.add_scheduled_message(
+                guild_id=gid,
+                channel_id=int(raw_ch),
+                author_id=uid,
+                title=title,
+                message=msg,
+                interval_seconds=interval_sec,
+                next_run_at=time.time() + interval_sec,
+            )
+        elif action == "toggle":
+            sid = str(form.get("schedule_id", "")).strip()
+            if sid.isdigit():
+                await database.toggle_scheduled_message(gid, int(sid), form.get("enabled") == "1")
+        elif action == "delete":
+            sid = str(form.get("schedule_id", "")).strip()
+            if sid.isdigit():
+                await database.delete_scheduled_message(gid, int(sid))
+        raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
 
 
 def create_app() -> web.Application:

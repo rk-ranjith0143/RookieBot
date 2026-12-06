@@ -20,10 +20,11 @@ Your [`docker-compose.yml`](docker-compose.yml) runs **two services** sharing th
      - Source CIDR: `0.0.0.0/0`, Destination Port Range: **`443`** (HTTPS)
 2. **Inside Oracle Ubuntu VM (SSH):**
    ```bash
-   sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-   sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+   sudo iptables -I INPUT 5 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+   sudo iptables -I INPUT 5 -m state --state NEW -p tcp --dport 443 -j ACCEPT
    sudo netfilter-persistent save
    ```
+   *(Putting rules at position `5` places them right above Oracle's default `REJECT` rule. Note: pick a unique DuckDNS subdomain not already claimed by another user.)*
 
 ---
 

@@ -1107,6 +1107,10 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(health_resp.status, 200)
             self.assertEqual((await health_resp.json())["status"], "ok")
 
+            cmds_resp = await client.get("/commands")
+            self.assertEqual(cmds_resp.status, 200)
+            self.assertIn("/tempban", await cmds_resp.text())
+
             client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
             guild_resp = await client.get("/dashboard/445566")
             self.assertEqual(guild_resp.status, 200)
@@ -1123,6 +1127,58 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
                 allow_redirects=False,
             )
             self.assertEqual(post_resp.status, 302)
+
+            # Blacklisted word add & remove via web form
+            w_add = await client.post(
+                "/dashboard/445566/words",
+                data={"csrf": "csrf_tok_123", "action": "add", "word": "badsite"},
+                allow_redirects=False,
+            )
+            self.assertEqual(w_add.status, 302)
+            self.assertIn("badsite", await database.get_bad_words(445566))
+            await client.post(
+                "/dashboard/445566/words",
+                data={"csrf": "csrf_tok_123", "action": "remove", "word": "badsite"},
+                allow_redirects=False,
+            )
+            self.assertNotIn("badsite", await database.get_bad_words(445566))
+
+            # Counting setup & disable via web form
+            await client.post(
+                "/dashboard/445566/counting",
+                data={"csrf": "csrf_tok_123", "action": "set", "channel_id": "990011", "allow_math": "1"},
+                allow_redirects=False,
+            )
+            c_cfg = await database.get_counting_settings(445566)
+            self.assertEqual(c_cfg["channel_id"], 990011)
+            await client.post(
+                "/dashboard/445566/counting",
+                data={"csrf": "csrf_tok_123", "action": "disable"},
+                allow_redirects=False,
+            )
+            self.assertIsNone(await database.get_counting_settings(445566))
+
+            # Schedule create, toggle & delete via web form
+            await client.post(
+                "/dashboard/445566/schedules",
+                data={
+                    "csrf": "csrf_tok_123",
+                    "action": "add",
+                    "channel_id": "990011",
+                    "interval": "1h",
+                    "title": "Web Notice",
+                    "message": "Created from web dashboard",
+                },
+                allow_redirects=False,
+            )
+            scheds = await database.get_guild_scheduled_messages(445566)
+            self.assertEqual(len(scheds), 1)
+            await client.post(
+                "/dashboard/445566/schedules",
+                data={"csrf": "csrf_tok_123", "action": "delete", "schedule_id": str(scheds[0]["id"])},
+                allow_redirects=False,
+            )
+            self.assertEqual(len(await database.get_guild_scheduled_messages(445566)), 0)
 
             forbidden_resp = await client.get("/dashboard/999999")
             self.assertEqual(forbidden_resp.status, 403)
