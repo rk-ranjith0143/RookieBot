@@ -5,7 +5,7 @@ An enterprise-ready, modular, multi-tenant Discord community management and util
 Engineered for 24/7 uptime, server monetization, community engagement, and multi-guild administration with SQLite async persistence and automated unit testing.
 
 > **📚 Official Command Wiki & Step-by-Step Discord Tutorials:**
-> View the complete text-based tutorials with exact Discord previews for all 125 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or browse offline copies in [wiki/README.md](wiki/README.md))*.
+> View the complete text-based tutorials with exact Discord previews for all 126 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or browse offline copies in [wiki/README.md](wiki/README.md))*.
 
 ---
 
@@ -221,7 +221,8 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 - `/counting stats [member]` & `/counting leaderboard`: View current streaks, all-time high scores, ruined counts, and Top 10 server counters.
 - `/counting disable`: Turn off the counting channel minigame.
 
-### 31. ⚙️ All-in-One Server Setup Dashboard (`cogs/settings.py`)
+### 31. ⚙️ All-in-One Server Setup Dashboard & Builder (`cogs/settings.py`)
+- `/serversetup [template]`: 1-click full server builder (**Community**, **Gaming**, or **Support** presets) that safely creates roles, categories, channels, and auto-wires AutoMod, Mod-Logs, Welcome, Verification, Tickets, Starboard, Counting, Auto-Role & Temp VC.
 - `/settings`: Interactive ephemeral control panel showing live module status (AutoMod shields, channels, verification, roles, birthdays, counting, tickets, schedules, and premium tier) with dropdowns to toggle AutoMod shields or bind Mod-Log, Welcome, and Suggestions channels in 1 click.
 
 ---
@@ -283,7 +284,7 @@ RookieBot/
 
 ## 🧪 Automated Testing
 
-The bot includes an automated unit test suite that validates all 31 Cogs, 79 slash commands, database schema migrations, and UI components without requiring manual testing:
+The bot includes an automated unit test suite that validates all 31 Cogs, 80 slash commands, database schema migrations, and UI components without requiring manual testing:
 
 ```bash
 # Run the test suite
@@ -292,7 +293,7 @@ python test_bot.py -v
 
 All 84 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
-- ✅ 79 Slash commands registered in command tree
+- ✅ 80 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)
 - ✅ AutoMod regex link interception & anti-spam detection
 - ✅ UI views & button custom IDs (Tickets, Roles, Suggestions, Premium, Help, Verification)

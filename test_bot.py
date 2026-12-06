@@ -111,8 +111,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             f"Missing or mismatched cogs: {expected_cogs - loaded_cogs}",
         )
 
-    def test_all_79_slash_commands_registered(self):
-        """Verify all 79 application commands are present in the command tree."""
+    def test_all_80_slash_commands_registered(self):
+        """Verify all 80 application commands are present in the command tree."""
         expected_commands = {
             "8ball",
             "afk",
@@ -162,6 +162,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "roll",
             "schedule",
             "serverinfo",
+            "serversetup",
             "serverstats",
             "setleave",
             "setlogs",
@@ -2039,6 +2040,64 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         await dash_view.enable_all_automod.callback(interaction)
         gs_after = await database.get_guild_settings(guild.id)
         self.assertEqual(gs_after["anti_invite"], 1)
+
+        # /serversetup preview + execute_server_setup full scaffolding
+        from cogs.settings import ServerSetupConfirmView
+        await settings_cog.serversetup.callback(settings_cog, interaction, template="community")
+
+        guild.roles = [guild.default_role]
+        guild.text_channels = []
+        guild.voice_channels = []
+        guild.categories = []
+        role_counter = [600000]
+        chan_counter = [700000]
+
+        async def _mock_create_role(**kwargs):
+            role_counter[0] += 1
+            r = MagicMock(spec=discord.Role)
+            r.id = role_counter[0]
+            r.name = kwargs.get("name", "Role")
+            r.mention = f"@{r.name}"
+            return r
+
+        async def _mock_create_cat(**kwargs):
+            chan_counter[0] += 1
+            cat = MagicMock(spec=discord.CategoryChannel)
+            cat.id = chan_counter[0]
+            cat.name = kwargs.get("name", "Cat")
+            return cat
+
+        async def _mock_create_text(**kwargs):
+            chan_counter[0] += 1
+            ch = MagicMock(spec=discord.TextChannel)
+            ch.id = chan_counter[0]
+            ch.name = kwargs.get("name", "chan")
+            ch.mention = f"#{ch.name}"
+            ch.send = AsyncMock(return_value=MagicMock(id=777123))
+            return ch
+
+        async def _mock_create_voice(**kwargs):
+            chan_counter[0] += 1
+            vc = MagicMock(spec=discord.VoiceChannel)
+            vc.id = chan_counter[0]
+            vc.name = kwargs.get("name", "vc")
+            vc.mention = f"#{vc.name}"
+            return vc
+
+        guild.create_role = AsyncMock(side_effect=_mock_create_role)
+        guild.create_category = AsyncMock(side_effect=_mock_create_cat)
+        guild.create_text_channel = AsyncMock(side_effect=_mock_create_text)
+        guild.create_voice_channel = AsyncMock(side_effect=_mock_create_voice)
+        interaction.edit_original_response = AsyncMock()
+
+        setup_view = ServerSetupConfirmView(author_id=user.id, template="community")
+        await setup_view.confirm_build.callback(interaction)
+
+        self.assertIsNotNone(await database.get_verification_settings(guild.id))
+        self.assertIsNotNone(await database.get_counting_settings(guild.id))
+        self.assertIsNotNone(await database.get_starboard_settings(guild.id))
+        self.assertIsNotNone(await database.get_temp_vc_settings(guild.id))
+        self.assertIsNotNone(await database.get_autoroles(guild.id))
 
         # Assert responses were sent without errors across all calls
         self.assertTrue(interaction.response.send_message.called or interaction.channel.send.called)

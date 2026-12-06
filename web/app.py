@@ -377,6 +377,7 @@ class RookieWebDashboard:
                 ("/verifysetup / /verifystatus / /verifyremove", "1-click green Verify button gate"),
             ]),
             ("⚙️ Setup, Logs & Roles", [
+                ("/serversetup [template]", "1-click full server builder: creates roles, channels & auto-wires modules"),
                 ("/settings", "All-in-one interactive server dashboard inside Discord"),
                 ("/setlogs / /setwelcome / /setleave", "Audit logs (10 events) & custom join/leave cards"),
                 ("/ticketsetup", "Private support tickets with Claim button & .txt transcripts"),

@@ -1,11 +1,31 @@
-# ⚙️ Module 21: All-in-One Server Setup Dashboard
+# ⚙️ Module 21: All-in-One Server Dashboard & 1-Click Server Builder
 
-Inspect every configured RookieBot module at a glance and toggle **AutoMod shields** or bind **Mod Logs**, **Welcome**, and **Suggestions** channels in 1 click using `/settings`.
+Build an entire Discord server from scratch in seconds with `/serversetup`, or inspect and toggle **AutoMod shields** and **Key Channels** in 1 click using `/settings`.
 
 ---
 
 ## 📑 Commands in This Guide
-1. [`/settings`](#-settings) — Open the interactive all-in-one server configuration dashboard
+1. [`/serversetup`](#-serversetup) — 1-click full server builder (roles, categories, channels & wired modules)
+2. [`/settings`](#-settings) — Open the interactive all-in-one server configuration dashboard
+
+---
+
+## 🏗️ `/serversetup`
+
+Automatically builds a complete, permission-configured server layout (using **Community**, **Gaming**, or **Support** templates) and wires **RookieBot** into SQLite—without ever deleting existing channels or roles.
+
+### 1. Requirements & Overview
+| Property | Value |
+| :--- | :--- |
+| **Command Syntax** | `/serversetup [template:<community\|gaming\|support>]` |
+| **Who Can Use It** | Members with **Administrator** permission |
+| **Bot Needs** | **Manage Channels** & **Manage Roles** |
+| **Response Visibility** | Ephemeral Preview + Confirmation Buttons |
+
+### 2. What `/serversetup` Builds & Auto-Wires
+* **Roles:** `@Moderator`, `@VIP`, `@Verified`, `@Member`
+* **Categories & Channels:** `📌 INFORMATION` (`#welcome`, `#rules`, `#announcements`), `💬 COMMUNITY` (`#general`, `#counting`, `#suggestions`, `#starboard`), `🎟️ SUPPORT` (`#verify`, `#open-ticket`), `🔒 STAFF & LOGS` (`#mod-logs`, `#ticket-transcripts`), `🔊 VOICE LOUNGES` (`➕ Join to Create`, voice rooms)
+* **Modules Wired Automatically:** All 5 AutoMod shields, Mod Logs, Welcome Cards, Suggestions, Starboard, Counting, 1-Click Verification Button, Auto-Role (`@Member`), Support Tickets + Transcripts, and Temp VC!
 
 ---
 
