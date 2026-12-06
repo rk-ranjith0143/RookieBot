@@ -1669,6 +1669,14 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         await self.bot.on_command_error(mock_ctx, discord.ext.commands.MissingPermissions(["administrator"]))
         mock_ctx.send.assert_called_once()
 
+        # Slash TransformerError returns clear channel/role picker guidance
+        tf_err = app_commands.TransformerError("counting", discord.AppCommandOptionType.channel, app_commands.transformers.RawChannelTransformer)
+        interaction.response.is_done = MagicMock(return_value=False)
+        interaction.response.send_message.reset_mock()
+        await self.bot.tree.on_error(interaction, tf_err)
+        sent_msg = interaction.response.send_message.call_args.args[0]
+        self.assertIn("popup menu", sent_msg)
+
         # -------------------------------------------------------------
         # Sticky Cog Commands
         # -------------------------------------------------------------

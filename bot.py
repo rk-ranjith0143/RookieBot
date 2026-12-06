@@ -29,6 +29,37 @@ class RookieBot(commands.Bot):
             activity=activity,
             help_command=None,
         )
+        self.tree.error(self.on_app_command_error)
+
+    async def on_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        """Global slash command error handler with user-friendly guidance."""
+        if isinstance(error, app_commands.MissingPermissions):
+            perms = ", ".join(f"`{p}`" for p in error.missing_permissions)
+            msg = f"❌ You do not have the required permissions to use this command.\n**Missing:** {perms}"
+        elif isinstance(error, app_commands.BotMissingPermissions):
+            perms = ", ".join(f"`{p}`" for p in error.missing_permissions)
+            msg = f"❌ I do not have the required permissions to execute this command.\n**Missing:** {perms}"
+        elif isinstance(error, app_commands.CommandOnCooldown):
+            msg = f"⏳ Slow down! Please try again in **{error.retry_after:.1f}s**."
+        elif isinstance(error, app_commands.TransformerError):
+            msg = (
+                f"❌ Invalid selection (`{error.value}` could not be matched).\n"
+                "Please **click a `#channel`, `@role`, or `@member` from Discord's popup menu** instead of typing plain text."
+            )
+        elif isinstance(error, app_commands.NoPrivateMessage):
+            msg = "❌ This command can only be used inside a Discord server."
+        elif isinstance(error, app_commands.CheckFailure):
+            msg = "❌ You do not meet the requirements to run this command."
+        else:
+            msg = f"❌ An unexpected error occurred: `{error}`"
+
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except (discord.HTTPException, discord.NotFound):
+            pass
 
     async def setup_hook(self):
         """Asynchronous initialization hook called before the bot connects."""
@@ -44,32 +75,6 @@ class RookieBot(commands.Bot):
                     print(f"Loaded extension: {extension}")
                 except Exception as e:
                     print(f"Failed to load extension {extension}: {e}")
-
-        # Global slash command error handler
-        @self.tree.error
-        async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-            if isinstance(error, app_commands.MissingPermissions):
-                perms = ", ".join(f"`{p}`" for p in error.missing_permissions)
-                msg = f"❌ You do not have the required permissions to use this command.\n**Missing:** {perms}"
-            elif isinstance(error, app_commands.BotMissingPermissions):
-                perms = ", ".join(f"`{p}`" for p in error.missing_permissions)
-                msg = f"❌ I do not have the required permissions to execute this command.\n**Missing:** {perms}"
-            elif isinstance(error, app_commands.CommandOnCooldown):
-                msg = f"⏳ Slow down! Please try again in **{error.retry_after:.1f}s**."
-            elif isinstance(error, app_commands.NoPrivateMessage):
-                msg = "❌ This command can only be used inside a Discord server."
-            elif isinstance(error, app_commands.CheckFailure):
-                msg = "❌ You do not meet the requirements to run this command."
-            else:
-                msg = f"❌ An unexpected error occurred: `{error}`"
-
-            try:
-                if interaction.response.is_done():
-                    await interaction.followup.send(msg, ephemeral=True)
-                else:
-                    await interaction.response.send_message(msg, ephemeral=True)
-            except (discord.HTTPException, discord.NotFound):
-                pass
 
         await self.tree.sync()
         print("Rookie slash commands synced successfully!")
