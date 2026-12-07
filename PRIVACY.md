@@ -72,5 +72,6 @@ We may update this Privacy Policy from time to time. Any changes will be publish
 ## 7. Contact Us
 
 If you have questions, concerns, or data deletion requests regarding this Privacy Policy, please reach out via:
+- **Official Support Server:** [https://discord.gg/BTsTUhSspt](https://discord.gg/BTsTUhSspt)
 - **GitHub Repository:** [https://github.com/rk-ranjith0143/RookieBot](https://github.com/rk-ranjith0143/RookieBot)
 - **Developer:** `@rk-ranjith0143`

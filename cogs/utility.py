@@ -417,6 +417,9 @@ class Utility(commands.Cog):
                 emoji="📚",
             )
         )
+        support_url = os.getenv("SUPPORT_SERVER_URL", "https://discord.gg/BTsTUhSspt").strip()
+        if support_url.startswith("http"):
+            view.add_item(ui.Button(label="Support Server", style=discord.ButtonStyle.link, url=support_url, emoji="💬"))
         await interaction.response.send_message(embed=embed, view=view)
 
 

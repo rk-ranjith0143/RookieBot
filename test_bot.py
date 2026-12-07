@@ -1135,6 +1135,18 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(privacy_resp.status, 200)
             self.assertIn("Privacy Policy", await privacy_resp.text())
 
+            invite_resp = await client.get("/invite", allow_redirects=False)
+            self.assertEqual(invite_resp.status, 302)
+            self.assertIn("discord.com/oauth2/authorize", invite_resp.headers.get("Location", ""))
+
+            support_resp = await client.get("/support", allow_redirects=False)
+            self.assertEqual(support_resp.status, 302)
+            self.assertEqual(support_resp.headers.get("Location"), "https://discord.gg/BTsTUhSspt")
+
+            discord_resp = await client.get("/discord", allow_redirects=False)
+            self.assertEqual(discord_resp.status, 302)
+            self.assertEqual(discord_resp.headers.get("Location"), "https://discord.gg/BTsTUhSspt")
+
             client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
             guild_resp = await client.get("/dashboard/445566")
             self.assertEqual(guild_resp.status, 200)

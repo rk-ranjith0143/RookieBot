@@ -25,11 +25,13 @@ SESSION_COOKIE_NAME = "rookie_session"
 OAUTH_STATE_COOKIE = "rookie_oauth_state"
 SESSION_TTL_SECONDS = 86400 * 7
 
+DEFAULT_SUPPORT_URL = "https://discord.gg/BTsTUhSspt"
 _EPHEMERAL_SECRET = secrets.token_hex(32)
 
 
 def _get_config() -> Dict[str, str]:
     base_url = os.getenv("WEB_BASE_URL", "http://localhost:8080").rstrip("/")
+    support_url = os.getenv("SUPPORT_SERVER_URL", DEFAULT_SUPPORT_URL).strip() or DEFAULT_SUPPORT_URL
     return {
         "token": os.getenv("DISCORD_TOKEN", ""),
         "client_id": os.getenv("DISCORD_CLIENT_ID", "1573972129605492856"),
@@ -38,6 +40,7 @@ def _get_config() -> Dict[str, str]:
         "redirect_uri": f"{base_url}/callback",
         "session_secret": os.getenv("WEB_SESSION_SECRET") or _EPHEMERAL_SECRET,
         "store_url": os.getenv("PREMIUM_STORE_URL", "https://discord.com/application-directory"),
+        "support_url": support_url,
         "price_label": os.getenv("PREMIUM_PRICE_LABEL", "$1/mo"),
         "port": os.getenv("WEB_PORT", "8080"),
     }
@@ -295,6 +298,7 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
     <div class="nav-links">
       <a class="btn btn-ghost" href="/commands">Commands</a>
       <a class="btn btn-ghost" href="https://github.com/rk-ranjith0143/RookieBot/wiki" target="_blank" rel="noopener">Wiki</a>
+      <a class="btn btn-ghost" href="/support" target="_blank" rel="noopener">Support</a>
       {nav_right}
     </div>
   </nav>
@@ -303,6 +307,8 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
   </main>
   <footer class="footer">
     RookieBot — Enterprise Discord Community Suite &bull;
+    <a href="/invite" target="_blank" rel="noopener">Invite Bot</a>
+    <a href="/support" target="_blank" rel="noopener">Support Server</a>
     <a href="/terms">Terms</a>
     <a href="/privacy">Privacy</a>
     <a href="https://github.com/rk-ranjith0143/RookieBot" target="_blank" rel="noopener">GitHub</a>
@@ -323,6 +329,9 @@ class RookieWebDashboard:
             [
                 web.get("/", self.home),
                 web.get("/commands", self.commands_page),
+                web.get("/invite", self.invite_redirect),
+                web.get("/support", self.support_redirect),
+                web.get("/discord", self.support_redirect),
                 web.get("/terms", self.terms_page),
                 web.get("/privacy", self.privacy_page),
                 web.get("/health", self.health),
@@ -361,6 +370,14 @@ class RookieWebDashboard:
 
     async def health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "rookie-web"})
+
+    async def invite_redirect(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        return web.HTTPFound(_invite_url(cfg["client_id"]))
+
+    async def support_redirect(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        return web.HTTPFound(cfg["support_url"])
 
     def _render_legal_doc(self, title: str, filename: str, session: Optional[Dict[str, Any]], client_id: str) -> web.Response:
         root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -484,7 +501,6 @@ class RookieWebDashboard:
     async def home(self, request: web.Request) -> web.Response:
         cfg = _get_config()
         session = self._get_session(request, cfg)
-        invite_href = _esc(_invite_url(cfg["client_id"]))
         store_href = _esc(cfg["store_url"])
         price = _esc(cfg["price_label"])
         telemetry = await database.get_bot_telemetry()
@@ -504,7 +520,8 @@ class RookieWebDashboard:
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="/login">⚙️ Open Web Dashboard</a>
-            <a class="btn btn-secondary" href="{invite_href}" target="_blank" rel="noopener">➕ Invite RookieBot</a>
+            <a class="btn btn-secondary" href="/invite" target="_blank" rel="noopener">➕ Invite RookieBot</a>
+            <a class="btn btn-secondary" href="/support" target="_blank" rel="noopener">💬 Support Server</a>
             <a class="btn btn-gold" href="{store_href}" target="_blank" rel="noopener">⭐ Premium ({price})</a>
           </div>
         </section>

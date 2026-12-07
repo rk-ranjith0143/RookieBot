@@ -61,5 +61,6 @@ We may update these Terms periodically. Continued use of RookieBot after any mod
 ## 8. Contact Information
 
 For inquiries, support, or questions regarding these Terms, please contact:
+- **Official Support Server:** [https://discord.gg/BTsTUhSspt](https://discord.gg/BTsTUhSspt)
 - **Repository:** [https://github.com/rk-ranjith0143/RookieBot](https://github.com/rk-ranjith0143/RookieBot)
 - **Discord Developer:** `@rk-ranjith0143`
