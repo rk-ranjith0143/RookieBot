@@ -4,17 +4,28 @@ import time
 import sqlite3
 import asyncio
 import secrets
+import contextlib
 from typing import Dict, Any, Optional, Tuple, List
 
 DB_DIR = os.path.join(os.path.dirname(__file__), "data")
 DB_PATH = os.path.join(DB_DIR, "bot.db")
 
 
-def _get_connection() -> sqlite3.Connection:
+@contextlib.contextmanager
+def _get_connection():
+    """Open an isolated SQLite connection with busy timeout and guaranteed cleanup."""
     os.makedirs(DB_DIR, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=20.0)
     conn.row_factory = sqlite3.Row
-    return conn
+    conn.execute("PRAGMA busy_timeout=10000;")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db_sync():
@@ -513,6 +524,19 @@ def init_db_sync():
                 correct_counts INTEGER DEFAULT 0,
                 ruined_counts INTEGER DEFAULT 0,
                 PRIMARY KEY (guild_id, user_id)
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS bot_telemetry (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                guild_count INTEGER DEFAULT 0,
+                user_count INTEGER DEFAULT 0,
+                command_count INTEGER DEFAULT 0,
+                started_at REAL DEFAULT 0,
+                updated_at REAL DEFAULT 0
             )
             """
         )
@@ -3258,6 +3282,45 @@ def _get_counting_leaderboard_sync(guild_id: int, limit: int = 10) -> List[Dict[
 
 async def get_counting_leaderboard(guild_id: int, limit: int = 10) -> List[Dict[str, Any]]:
     return await asyncio.to_thread(_get_counting_leaderboard_sync, guild_id, limit)
+
+
+# ---------------------------------------------------------------------------
+# Bot Telemetry Snapshot Operations (Shared with Web Dashboard)
+# ---------------------------------------------------------------------------
+
+def _save_bot_telemetry_sync(guild_count: int, user_count: int, command_count: int, started_at: float):
+    now = time.time()
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_telemetry (id, guild_count, user_count, command_count, started_at, updated_at)
+            VALUES (1, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                guild_count = excluded.guild_count,
+                user_count = excluded.user_count,
+                command_count = excluded.command_count,
+                started_at = excluded.started_at,
+                updated_at = excluded.updated_at
+            """,
+            (guild_count, user_count, command_count, started_at, now),
+        )
+        conn.commit()
+
+
+async def save_bot_telemetry(guild_count: int, user_count: int, command_count: int, started_at: float):
+    await asyncio.to_thread(_save_bot_telemetry_sync, guild_count, user_count, command_count, started_at)
+
+
+def _get_bot_telemetry_sync() -> Optional[Dict[str, Any]]:
+    with _get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM bot_telemetry WHERE id = 1")
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+
+async def get_bot_telemetry() -> Optional[Dict[str, Any]]:
+    return await asyncio.to_thread(_get_bot_telemetry_sync)
 
 
 

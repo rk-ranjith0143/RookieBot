@@ -291,7 +291,7 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
 </head>
 <body>
   <nav class="nav">
-    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 79 Commands</span></a>
+    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 82 Commands</span></a>
     <div class="nav-links">
       <a class="btn btn-ghost" href="/commands">Commands</a>
       <a class="btn btn-ghost" href="https://github.com/rk-ranjith0143/RookieBot/wiki" target="_blank" rel="noopener">Wiki</a>
@@ -303,8 +303,8 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
   </main>
   <footer class="footer">
     RookieBot — Enterprise Discord Community Suite &bull;
-    <a href="https://github.com/rk-ranjith0143/RookieBot/blob/main/TERMS.md" target="_blank" rel="noopener">Terms</a>
-    <a href="https://github.com/rk-ranjith0143/RookieBot/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a>
+    <a href="/terms">Terms</a>
+    <a href="/privacy">Privacy</a>
     <a href="https://github.com/rk-ranjith0143/RookieBot" target="_blank" rel="noopener">GitHub</a>
   </footer>
 </body>
@@ -323,6 +323,8 @@ class RookieWebDashboard:
             [
                 web.get("/", self.home),
                 web.get("/commands", self.commands_page),
+                web.get("/terms", self.terms_page),
+                web.get("/privacy", self.privacy_page),
                 web.get("/health", self.health),
                 web.get("/login", self.login),
                 web.get("/callback", self.callback),
@@ -359,6 +361,45 @@ class RookieWebDashboard:
 
     async def health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "rookie-web"})
+
+    def _render_legal_doc(self, title: str, filename: str, session: Optional[Dict[str, Any]], client_id: str) -> web.Response:
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        doc_path = os.path.join(root_dir, filename)
+        try:
+            with open(doc_path, "r", encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            lines = [f"{title} document unavailable."]
+
+        blocks: List[str] = []
+        for raw_line in lines:
+            line = raw_line.strip()
+            if not line or line == "---":
+                continue
+            if line.startswith("# "):
+                blocks.append(f"<h1>{_esc(line[2:])}</h1>")
+            elif line.startswith("## "):
+                blocks.append(f"<h3 style='margin-top:20px;'>{_esc(line[3:])}</h3>")
+            elif line.startswith("### "):
+                blocks.append(f"<h4 style='margin-top:14px;color:var(--muted);'>{_esc(line[4:])}</h4>")
+            elif line.startswith("- "):
+                blocks.append(f"<p style='margin:4px 0 4px 14px;'>&bull; {_esc(line[2:])}</p>")
+            else:
+                blocks.append(f"<p style='margin:6px 0;'>{_esc(line)}</p>")
+
+        body = f'<div class="card">{"".join(blocks)}</div>'
+        return web.Response(
+            text=_page_shell(title, body, session=session, client_id=client_id),
+            content_type="text/html",
+        )
+
+    async def terms_page(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        return self._render_legal_doc("Terms of Service", "TERMS.md", self._get_session(request, cfg), cfg["client_id"])
+
+    async def privacy_page(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        return self._render_legal_doc("Privacy Policy", "PRIVACY.md", self._get_session(request, cfg), cfg["client_id"])
 
     async def commands_page(self, request: web.Request) -> web.Response:
         cfg = _get_config()
@@ -407,7 +448,7 @@ class RookieWebDashboard:
                 ("/snipe / /editsnipe", "Recover up to 10 recent deleted or edited messages per channel"),
                 ("/remindme / /afk / /embed", "Timers, AFK auto-replies & modal announcement builder"),
                 ("/serverinfo / /userinfo / /avatar / /roll / /8ball", "Server/member diagnostics and fun utilities"),
-                ("/help / !help / !ping / !sync", "Interactive help directory, latency & admin slash sync"),
+                ("/botinfo / /ping / /help / !help / !ping / !sync", "Live bot status, latency, interactive help & admin sync"),
                 ("/premium / /redeem / /license", "Free Tier overview, $1/mo Premium upgrade & license keys"),
             ]),
         ]
@@ -423,7 +464,7 @@ class RookieWebDashboard:
 
         body = f"""
         <h2 style="margin-top:0;">📚 RookieBot Command Directory</h2>
-        <p class="muted" style="margin-bottom:16px;">All <strong>79 slash commands</strong> and prefix commands (<strong>125</strong> total workflows).</p>
+        <p class="muted" style="margin-bottom:16px;">All <strong>82 slash commands</strong> and prefix commands (<strong>128</strong> total workflows).</p>
         <input id="cmdFilter" type="text" placeholder="Search commands (e.g. tempban, reactionrole, slots, counting)..." oninput="filterCmds(this.value)" />
         {"".join(cards_html)}
         <script>
@@ -446,9 +487,16 @@ class RookieWebDashboard:
         invite_href = _esc(_invite_url(cfg["client_id"]))
         store_href = _esc(cfg["store_url"])
         price = _esc(cfg["price_label"])
+        telemetry = await database.get_bot_telemetry()
+        guild_str = f"{telemetry['guild_count']:,}" if telemetry and telemetry.get("guild_count") else "Live"
+        user_str = f"{telemetry['user_count']:,}" if telemetry and telemetry.get("user_count") else "Active"
+        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "82"
+        is_recent = bool(telemetry and (time.time() - float(telemetry.get("updated_at", 0)) < 900))
+        status_pill = '<span class="pill pill-green">🟢 Bot Online 24/7</span>' if is_recent else '<span class="pill pill-muted">⚡ Ready</span>'
 
         body = f"""
         <section class="hero">
+          <div style="margin-bottom:12px;">{status_pill}</div>
           <h1>All-in-One Discord Moderation, Roles, Leveling & Automation</h1>
           <p>
             Configure AutoMod shields, Mod Logs, Welcome Cards, Support Tickets, Reaction/Dropdown Roles,
@@ -459,6 +507,13 @@ class RookieWebDashboard:
             <a class="btn btn-secondary" href="{invite_href}" target="_blank" rel="noopener">➕ Invite RookieBot</a>
             <a class="btn btn-gold" href="{store_href}" target="_blank" rel="noopener">⭐ Premium ({price})</a>
           </div>
+        </section>
+
+        <section class="grid">
+          <div class="card"><h3>🌐 Servers Protected</h3><p style="font-size:1.5rem;font-weight:800;color:var(--text);">{guild_str}</p></div>
+          <div class="card"><h3>👥 Members Reached</h3><p style="font-size:1.5rem;font-weight:800;color:var(--text);">{user_str}</p></div>
+          <div class="card"><h3>⚡ Slash Commands</h3><p style="font-size:1.5rem;font-weight:800;color:var(--text);">{cmd_str}</p></div>
+          <div class="card"><h3>💎 Early-Access Plan</h3><p style="font-size:1.5rem;font-weight:800;color:var(--gold);">{price}</p></div>
         </section>
 
         <section class="grid">

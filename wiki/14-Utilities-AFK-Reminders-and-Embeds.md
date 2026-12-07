@@ -17,9 +17,11 @@ All everyday server utilities, profile lookup cards, interactive announcement em
 10. [`/hello`](#-hello) — Friendly greeting
 11. [`/snipe`](#-snipe) — Recover recently deleted messages in a channel
 12. [`/editsnipe`](#-editsnipe) — View before/after text of recently edited messages
-13. [`!help`](#-help-prefix-command) — Open interactive help menu via `!` prefix
-14. [`!ping`](#-ping-prefix-command) — Check bot latency in milliseconds
-15. [`!sync`](#-sync-prefix-command) — Force-sync slash commands *(Admin)*
+13. [`/ping`](#-ping) — Check bot WebSocket latency and uptime
+14. [`/botinfo`](#-botinfo) — View live bot stats, version info, and quick links
+15. [`!help`](#-help-prefix-command) — Open interactive help menu via `!` prefix
+16. [`!ping`](#-ping-prefix-command) — Check bot latency in milliseconds
+17. [`!sync`](#-sync-prefix-command) — Force-sync slash commands *(Admin)*
 
 ---
 
@@ -252,6 +254,24 @@ Shows the **Before** and **After** content of the most recently edited message i
 ## 📖 `!help` *(Prefix Command)*
 
 Opens the exact same interactive **RookieBot Command Directory** embed and category dropdown when typing `!help` in chat.
+
+---
+
+## 🏓 `/ping`
+
+Check RookieBot's live WebSocket latency and current process uptime.
+
+* **Usage:** `/ping`
+* **Access:** Everyone
+
+---
+
+## 🤖 `/botinfo`
+
+Display live operational telemetry for RookieBot, including connected servers, total members reached, WebSocket latency, loaded cogs and slash commands, uptime, runtime versions (`Python` / `discord.py`), and quick-action buttons (Invite, Web Dashboard, Command Wiki).
+
+* **Usage:** `/botinfo`
+* **Access:** Everyone
 
 ---
 

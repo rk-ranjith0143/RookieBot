@@ -189,6 +189,7 @@ class HelpCategorySelect(discord.ui.Select):
                     "• `/autoresponder add` - Trigger automated replies to specific keywords.\n"
                     "• `/serverstats setup` - Live voice channels showing member & bot counts.\n"
                     "• `/remindme [time] [message]` - Scheduled timers and alerts.\n"
+                    "• `/ping` & `/botinfo` - Check bot latency, uptime, and live statistics.\n"
                     "• `/schedule add / list / toggle / remove` - Recurring automated channel announcements.\n"
                     "• `/snipe [index]` & `/editsnipe [index]` - Recover recently deleted or edited messages.\n"
                     "• `/afk [reason]` - Away status with mention auto-replies."

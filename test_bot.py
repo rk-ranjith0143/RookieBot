@@ -1,11 +1,12 @@
-"""Automated Test Suite for Rookie Discord Bot.
+"""Automated Test Suite for RookieBot.
 
-Validates all 19 Cogs, 39 Slash Commands, Database Operations,
+Validates all 31 Cogs, 82 Slash Commands, Database Operations, Web Dashboard,
 Auto-Mod Regex, UI Modals/Buttons/Views, Gamification, and Monetization.
 """
 
 import os
 import sys
+import sqlite3
 import datetime
 import tempfile
 import unittest
@@ -111,8 +112,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             f"Missing or mismatched cogs: {expected_cogs - loaded_cogs}",
         )
 
-    def test_all_80_slash_commands_registered(self):
-        """Verify all 80 application commands are present in the command tree."""
+    def test_all_82_slash_commands_registered(self):
+        """Verify all 82 application commands are present in the command tree."""
         expected_commands = {
             "8ball",
             "afk",
@@ -124,6 +125,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "balance",
             "ban",
             "birthday",
+            "botinfo",
             "buy",
             "clear",
             "clearwarns",
@@ -148,6 +150,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "license",
             "lock",
             "pay",
+            "ping",
             "poll",
             "premium",
             "rank",
@@ -1096,13 +1099,23 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(decoded)
         self.assertIsNone(verify_payload(token + "tamper", cfg["session_secret"]))
 
+        await database.save_bot_telemetry(
+            guild_count=12,
+            user_count=3450,
+            command_count=82,
+            started_at=1000.0,
+        )
+
         dash = RookieWebDashboard()
         dash._discord_bot_get = AsyncMock(return_value=[{"id": "990011", "name": "mod-logs", "type": 0, "position": 0}])
 
         async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
             home_resp = await client.get("/")
             self.assertEqual(home_resp.status, 200)
-            self.assertIn("RookieBot", await home_resp.text())
+            home_html = await home_resp.text()
+            self.assertIn("RookieBot", home_html)
+            self.assertIn("Servers Protected", home_html)
+            self.assertIn("3,450", home_html)
 
             health_resp = await client.get("/health")
             self.assertEqual(health_resp.status, 200)
@@ -1110,7 +1123,17 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
 
             cmds_resp = await client.get("/commands")
             self.assertEqual(cmds_resp.status, 200)
-            self.assertIn("/tempban", await cmds_resp.text())
+            cmds_html = await cmds_resp.text()
+            self.assertIn("/tempban", cmds_html)
+            self.assertIn("/botinfo", cmds_html)
+
+            terms_resp = await client.get("/terms")
+            self.assertEqual(terms_resp.status, 200)
+            self.assertIn("Terms of Service", await terms_resp.text())
+
+            privacy_resp = await client.get("/privacy")
+            self.assertEqual(privacy_resp.status, 200)
+            self.assertIn("Privacy Policy", await privacy_resp.text())
 
             client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
             guild_resp = await client.get("/dashboard/445566")
@@ -1189,6 +1212,26 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["anti_spam"], 1)
         self.assertEqual(saved["mod_log_channel_id"], 990011)
         self.assertEqual(saved["welcome_message"], "Welcome aboard!")
+
+    async def test_bot_telemetry_and_connection_cleanup(self):
+        """Verify live telemetry persistence and deterministic SQLite connection closure."""
+        await database.save_bot_telemetry(
+            guild_count=7,
+            user_count=1234,
+            command_count=82,
+            started_at=1700000000.0,
+        )
+        telemetry = await database.get_bot_telemetry()
+        self.assertIsNotNone(telemetry)
+        self.assertEqual(telemetry["guild_count"], 7)
+        self.assertEqual(telemetry["user_count"], 1234)
+        self.assertEqual(telemetry["command_count"], 82)
+        self.assertEqual(telemetry["started_at"], 1700000000.0)
+
+        with database._get_connection() as conn:
+            self.assertEqual(conn.execute("SELECT 1").fetchone()[0], 1)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
 
     # -----------------------------------------------------------------------
     # 4. UI Components, Colors, and Views
@@ -1377,6 +1420,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         # Utility Cog Commands
         # -------------------------------------------------------------
         util = self.bot.get_cog("Utility")
+        await util.slash_ping.callback(util, interaction)
+        await util.botinfo.callback(util, interaction)
         await util.hello.callback(util, interaction)
         await util.roll.callback(util, interaction, sides=6)
         await util.eight_ball.callback(util, interaction, question="Will RookieBot scale?")

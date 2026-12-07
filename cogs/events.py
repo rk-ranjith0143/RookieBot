@@ -3,9 +3,9 @@ from typing import Optional
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
-from database import get_guild_settings, update_guild_setting
+from database import get_guild_settings, save_bot_telemetry, update_guild_setting
 
 
 class Events(commands.Cog):
@@ -13,6 +13,29 @@ class Events(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    def cog_unload(self):
+        if self.telemetry_loop.is_running():
+            self.telemetry_loop.cancel()
+
+    async def _sync_telemetry(self):
+        """Publish live bot guild/user/command counts to shared SQLite telemetry."""
+        guild_count = len(self.bot.guilds)
+        user_count = sum((g.member_count or 0) for g in self.bot.guilds)
+        cmd_count = len(self.bot.tree.get_commands())
+        started_at = getattr(self.bot, "started_at", 0.0)
+        try:
+            await save_bot_telemetry(guild_count, user_count, cmd_count, started_at)
+        except Exception:
+            pass
+
+    @tasks.loop(minutes=5.0)
+    async def telemetry_loop(self):
+        await self._sync_telemetry()
+
+    @telemetry_loop.before_loop
+    async def before_telemetry_loop(self):
+        await self.bot.wait_until_ready()
 
     async def _update_presence(self):
         """Update bot status to show live server count and help entry point."""
@@ -32,12 +55,16 @@ class Events(commands.Cog):
         """Fires when bot is connected and ready."""
         print(f"Logged in as {self.bot.user} (ID: {self.bot.user.id})")
         await self._update_presence()
+        await self._sync_telemetry()
+        if not self.telemetry_loop.is_running():
+            self.telemetry_loop.start()
         print(f"RookieBot is ready across {len(self.bot.guilds)} server(s)!")
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild: discord.Guild):
         """Update live server count and send a clean quick-start guide on server join."""
         await self._update_presence()
+        await self._sync_telemetry()
 
         target = guild.system_channel
         if not target or not guild.me or not target.permissions_for(guild.me).send_messages:
@@ -78,6 +105,7 @@ class Events(commands.Cog):
     async def on_guild_remove(self, guild: discord.Guild):
         """Keep live server count accurate when leaving a server."""
         await self._update_presence()
+        await self._sync_telemetry()
 
     @app_commands.command(name="setwelcome", description="Configure automated welcome greetings and custom channel")
     @app_commands.describe(

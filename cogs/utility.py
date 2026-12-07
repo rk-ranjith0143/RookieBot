@@ -1,9 +1,13 @@
 from collections import deque
+import math
+import os
+import platform
 import random
+import time
 from typing import Dict, Optional
 
 import discord
-from discord import app_commands
+from discord import app_commands, ui
 from discord.ext import commands
 
 
@@ -338,6 +342,82 @@ class Utility(commands.Cog):
         embed.add_field(name="After", value=entry["after"][:1024], inline=False)
         embed.set_footer(text=f"Edit Snipe {index}/{len(bucket)} • Edited")
         await interaction.response.send_message(embed=embed)
+
+    def _format_uptime(self) -> str:
+        started_at = getattr(self.bot, "started_at", None)
+        if not started_at:
+            return "Online"
+        elapsed = max(0, int(time.time() - started_at))
+        days, rem = divmod(elapsed, 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes, seconds = divmod(rem, 60)
+        if days:
+            return f"{days}d {hours}h {minutes}m"
+        if hours:
+            return f"{hours}h {minutes}m {seconds}s"
+        if minutes:
+            return f"{minutes}m {seconds}s"
+        return f"{seconds}s"
+
+    def _get_latency_ms(self) -> int:
+        raw_latency = getattr(self.bot, "latency", 0.0)
+        if isinstance(raw_latency, (int, float)) and math.isfinite(raw_latency):
+            return max(0, round(raw_latency * 1000))
+        return 0
+
+    @app_commands.command(name="ping", description="Check RookieBot's live Discord WebSocket latency and uptime")
+    async def slash_ping(self, interaction: discord.Interaction):
+        """Slash command latency and uptime check."""
+        latency_ms = self._get_latency_ms()
+        color = discord.Color.green() if latency_ms < 120 else (discord.Color.gold() if latency_ms < 250 else discord.Color.red())
+        embed = discord.Embed(
+            title="🏓 Pong!",
+            description=f"**WebSocket Latency:** `{latency_ms}ms`\n**Uptime:** `{self._format_uptime()}`",
+            color=color,
+            timestamp=discord.utils.utcnow(),
+        )
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="botinfo", description="View RookieBot's live statistics, uptime, and quick links")
+    async def botinfo(self, interaction: discord.Interaction):
+        """Display live bot telemetry and Invite/Dashboard/Wiki link buttons."""
+        latency_ms = self._get_latency_ms()
+        guild_count = len(self.bot.guilds)
+        member_total = sum((g.member_count or 0) for g in self.bot.guilds)
+        cog_count = len(self.bot.cogs)
+        cmd_count = len(self.bot.tree.get_commands())
+
+        embed = discord.Embed(
+            title="🤖 RookieBot — System Status & Info",
+            description="All-in-one Discord Moderation, Tickets, Staff Apps, Roles, Leveling, Economy & Web Dashboard.",
+            color=0x5865F2,
+            timestamp=discord.utils.utcnow(),
+        )
+        if self.bot.user and self.bot.user.display_avatar:
+            embed.set_thumbnail(url=self.bot.user.display_avatar.url)
+        embed.add_field(name="🌐 Servers", value=f"**{guild_count:,}**", inline=True)
+        embed.add_field(name="👥 Members", value=f"**{member_total:,}**", inline=True)
+        embed.add_field(name="⚡ Latency", value=f"`{latency_ms}ms`", inline=True)
+        embed.add_field(name="🧩 Modules / Commands", value=f"**{cog_count}** Cogs • **{cmd_count}** `/` Commands", inline=True)
+        embed.add_field(name="⏱️ Uptime", value=f"`{self._format_uptime()}`", inline=True)
+        embed.add_field(name="🐍 Runtime", value=f"Python `{platform.python_version()}` • discord.py `{discord.__version__}`", inline=True)
+
+        view = ui.View()
+        client_id = os.getenv("DISCORD_CLIENT_ID", "1573972129605492856")
+        invite_url = f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=1391856053494&scope=bot%20applications.commands"
+        view.add_item(ui.Button(label="Invite Bot", style=discord.ButtonStyle.link, url=invite_url, emoji="➕"))
+        web_url = os.getenv("WEB_BASE_URL", "").strip()
+        if web_url.startswith("http"):
+            view.add_item(ui.Button(label="Web Dashboard", style=discord.ButtonStyle.link, url=web_url, emoji="🌐"))
+        view.add_item(
+            ui.Button(
+                label="Command Wiki",
+                style=discord.ButtonStyle.link,
+                url="https://github.com/rk-ranjith0143/RookieBot/wiki",
+                emoji="📚",
+            )
+        )
+        await interaction.response.send_message(embed=embed, view=view)
 
 
 async def setup(bot: commands.Bot):

@@ -1,4 +1,5 @@
 import os
+import time
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -14,6 +15,7 @@ class RookieBot(commands.Bot):
     """Rookie - All-in-One Discord Utility & Community Bot."""
 
     def __init__(self):
+        self.started_at = time.time()
         intents = discord.Intents.default()
         intents.message_content = True
         intents.members = True
