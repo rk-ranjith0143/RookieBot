@@ -45,6 +45,83 @@ async def generate_ticket_transcript(channel: discord.TextChannel, limit: int = 
     return "\n".join(lines)
 
 
+async def _is_ticket_staff(member: discord.abc.User, guild_id: int) -> bool:
+    if not isinstance(member, discord.Member):
+        return False
+    perms = member.guild_permissions
+    if perms.administrator or perms.manage_channels or perms.manage_messages:
+        return True
+    settings = await get_guild_settings(guild_id)
+    support_role_id = settings.get("ticket_support_role_id")
+    return bool(support_role_id and any(r.id == support_role_id for r in member.roles))
+
+
+async def _archive_and_close_ticket(
+    channel: discord.TextChannel,
+    closed_by: discord.abc.User,
+    guild: Optional[discord.Guild],
+):
+    """Announce closure, archive .txt transcript to staff/DM, then delete ticket channel."""
+    closing_embed = discord.Embed(
+        title="🔒 Ticket Closed",
+        description=(
+            f"Ticket closed by {closed_by.mention}.\n"
+            "Generating transcript and deleting channel in **5 seconds**..."
+        ),
+        color=discord.Color.red(),
+        timestamp=discord.utils.utcnow(),
+    )
+    await channel.send(embed=closing_embed)
+
+    if guild:
+        try:
+            transcript_text = await generate_ticket_transcript(channel)
+            settings = await get_guild_settings(guild.id)
+            dest_channel_id = settings.get("ticket_transcript_channel_id") or settings.get("mod_log_channel_id")
+            owner_id = extract_ticket_owner_id(channel.topic)
+
+            transcript_embed = discord.Embed(
+                title="📜 Ticket Transcript",
+                description=f"Transcript saved for **#{channel.name}**.",
+                color=discord.Color.blurple(),
+                timestamp=discord.utils.utcnow(),
+            )
+            transcript_embed.add_field(name="Closed By", value=closed_by.mention, inline=True)
+            if owner_id:
+                transcript_embed.add_field(name="Ticket Owner", value=f"<@{owner_id}>", inline=True)
+            transcript_embed.set_footer(text=f"Ticket ID: #{channel.id}")
+
+            if dest_channel_id:
+                dest_channel = guild.get_channel(dest_channel_id)
+                if isinstance(dest_channel, discord.TextChannel):
+                    file_buf = io.BytesIO(transcript_text.encode("utf-8"))
+                    await dest_channel.send(
+                        embed=transcript_embed,
+                        file=discord.File(file_buf, filename=f"transcript-{channel.name}.txt"),
+                    )
+
+            if owner_id:
+                owner = guild.get_member(owner_id)
+                if owner:
+                    try:
+                        dm_buf = io.BytesIO(transcript_text.encode("utf-8"))
+                        await owner.send(
+                            content=f"📜 Here is a copy of your closed ticket transcript from **{guild.name}**:",
+                            embed=transcript_embed,
+                            file=discord.File(dm_buf, filename=f"transcript-{channel.name}.txt"),
+                        )
+                    except (discord.Forbidden, discord.HTTPException):
+                        pass
+        except Exception:
+            pass
+
+    await asyncio.sleep(5)
+    try:
+        await channel.delete(reason=f"Ticket closed by {closed_by}")
+    except discord.HTTPException as e:
+        await channel.send(f"⚠️ Failed to delete channel: `{e}`")
+
+
 class CloseTicketView(ui.View):
     """Persistent view with buttons to close/archive or claim a ticket channel."""
 
@@ -69,68 +146,7 @@ class CloseTicketView(ui.View):
         for child in self.children:
             child.disabled = True
         await interaction.response.edit_message(view=self)
-
-        closing_embed = discord.Embed(
-            title="🔒 Ticket Closed",
-            description=(
-                f"Ticket closed by {interaction.user.mention}.\n"
-                "Generating transcript and deleting channel in **5 seconds**..."
-            ),
-            color=discord.Color.red(),
-            timestamp=discord.utils.utcnow(),
-        )
-        await channel.send(embed=closing_embed)
-
-        # Generate and archive transcript
-        guild = interaction.guild
-        if guild:
-            try:
-                transcript_text = await generate_ticket_transcript(channel)
-                settings = await get_guild_settings(guild.id)
-                dest_channel_id = settings.get("ticket_transcript_channel_id") or settings.get("mod_log_channel_id")
-                owner_id = extract_ticket_owner_id(channel.topic)
-
-                transcript_embed = discord.Embed(
-                    title="📜 Ticket Transcript",
-                    description=f"Transcript saved for **#{channel.name}**.",
-                    color=discord.Color.blurple(),
-                    timestamp=discord.utils.utcnow(),
-                )
-                transcript_embed.add_field(name="Closed By", value=interaction.user.mention, inline=True)
-                if owner_id:
-                    transcript_embed.add_field(name="Ticket Owner", value=f"<@{owner_id}>", inline=True)
-                transcript_embed.set_footer(text=f"Ticket ID: #{channel.id}")
-
-                if dest_channel_id:
-                    dest_channel = guild.get_channel(dest_channel_id)
-                    if isinstance(dest_channel, discord.TextChannel):
-                        file_buf = io.BytesIO(transcript_text.encode("utf-8"))
-                        await dest_channel.send(
-                            embed=transcript_embed,
-                            file=discord.File(file_buf, filename=f"transcript-{channel.name}.txt"),
-                        )
-
-                if owner_id:
-                    owner = guild.get_member(owner_id)
-                    if owner:
-                        try:
-                            dm_buf = io.BytesIO(transcript_text.encode("utf-8"))
-                            await owner.send(
-                                content=f"📜 Here is a copy of your closed ticket transcript from **{guild.name}**:",
-                                embed=transcript_embed,
-                                file=discord.File(dm_buf, filename=f"transcript-{channel.name}.txt"),
-                            )
-                        except (discord.Forbidden, discord.HTTPException):
-                            pass
-            except Exception:
-                pass
-
-        await asyncio.sleep(5)
-
-        try:
-            await channel.delete(reason=f"Ticket closed by {interaction.user}")
-        except discord.HTTPException as e:
-            await channel.send(f"⚠️ Failed to delete channel: `{e}`")
+        await _archive_and_close_ticket(channel, interaction.user, interaction.guild)
 
     @ui.button(
         label="Claim Ticket",
@@ -149,14 +165,7 @@ class CloseTicketView(ui.View):
             return
 
         member = interaction.user
-        settings = await get_guild_settings(guild.id)
-        support_role_id = settings.get("ticket_support_role_id")
-
-        is_staff = False
-        if isinstance(member, discord.Member):
-            perms = member.guild_permissions
-            has_support_role = bool(support_role_id and any(r.id == support_role_id for r in member.roles))
-            is_staff = perms.administrator or perms.manage_channels or perms.manage_messages or has_support_role
+        is_staff = await _is_ticket_staff(member, guild.id)
 
         if not is_staff:
             await interaction.response.send_message(
@@ -364,6 +373,81 @@ class Tickets(commands.Cog):
             f"✅ Ticket panel successfully deployed to {target_channel.mention}!",
             ephemeral=True,
         )
+
+    # -----------------------------------------------------------------------
+    # Ticket Management Slash Commands (/ticket add/remove/rename/close)
+    # -----------------------------------------------------------------------
+
+    ticket_group = app_commands.Group(
+        name="ticket",
+        description="Manage an active support ticket channel",
+    )
+
+    async def _require_ticket_access(self, interaction: discord.Interaction) -> Optional[discord.TextChannel]:
+        channel = interaction.channel
+        guild = interaction.guild
+        if not guild or not isinstance(channel, discord.TextChannel) or not channel.name.startswith("ticket-"):
+            await interaction.response.send_message("❌ This command can only be used inside a `ticket-*` channel.", ephemeral=True)
+            return None
+        owner_id = extract_ticket_owner_id(channel.topic)
+        is_staff = await _is_ticket_staff(interaction.user, guild.id)
+        if not is_staff and interaction.user.id != owner_id:
+            await interaction.response.send_message("❌ Only staff or the ticket creator can manage this ticket.", ephemeral=True)
+            return None
+        return channel
+
+    @ticket_group.command(name="add", description="Add a member to the current ticket channel")
+    @app_commands.describe(member="Member to grant read/write access to this ticket")
+    @app_commands.checks.bot_has_permissions(manage_channels=True)
+    async def ticket_add(self, interaction: discord.Interaction, member: discord.Member):
+        channel = await self._require_ticket_access(interaction)
+        if not channel:
+            return
+        if not await _is_ticket_staff(interaction.user, interaction.guild.id):
+            await interaction.response.send_message("❌ Only staff members can add users to a ticket.", ephemeral=True)
+            return
+        await channel.set_permissions(member, view_channel=True, send_messages=True, read_message_history=True)
+        await interaction.response.send_message(f"✅ Added {member.mention} to {channel.mention}.")
+
+    @ticket_group.command(name="remove", description="Remove a member from the current ticket channel")
+    @app_commands.describe(member="Member to remove from this ticket")
+    @app_commands.checks.bot_has_permissions(manage_channels=True)
+    async def ticket_remove(self, interaction: discord.Interaction, member: discord.Member):
+        channel = await self._require_ticket_access(interaction)
+        if not channel:
+            return
+        if not await _is_ticket_staff(interaction.user, interaction.guild.id):
+            await interaction.response.send_message("❌ Only staff members can remove users from a ticket.", ephemeral=True)
+            return
+        owner_id = extract_ticket_owner_id(channel.topic)
+        if member.id == owner_id or member.bot:
+            await interaction.response.send_message("❌ Cannot remove the ticket owner or bot from the ticket.", ephemeral=True)
+            return
+        await channel.set_permissions(member, overwrite=None)
+        await interaction.response.send_message(f"🗑️ Removed {member.mention} from {channel.mention}.")
+
+    @ticket_group.command(name="rename", description="Rename the current ticket channel (keeps ticket- prefix)")
+    @app_commands.describe(name="Short label for the ticket (e.g. billing-help)")
+    @app_commands.checks.bot_has_permissions(manage_channels=True)
+    async def ticket_rename(self, interaction: discord.Interaction, name: app_commands.Range[str, 2, 40]):
+        channel = await self._require_ticket_access(interaction)
+        if not channel:
+            return
+        if not await _is_ticket_staff(interaction.user, interaction.guild.id):
+            await interaction.response.send_message("❌ Only staff members can rename tickets.", ephemeral=True)
+            return
+        slug = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-") or "issue"
+        new_name = slug if slug.startswith("ticket-") else f"ticket-{slug}"
+        await channel.edit(name=new_name[:90], reason=f"Renamed by {interaction.user}")
+        await interaction.response.send_message(f"✏️ Renamed ticket channel to **#{new_name[:90]}**.")
+
+    @ticket_group.command(name="close", description="Archive transcript and close this ticket channel")
+    async def ticket_close(self, interaction: discord.Interaction):
+        channel = await self._require_ticket_access(interaction)
+        if not channel:
+            return
+        await interaction.response.send_message("🔒 Archiving transcript and closing ticket...", ephemeral=True)
+        await _archive_and_close_ticket(channel, interaction.user, interaction.guild)
 
 
 async def setup(bot: commands.Bot):

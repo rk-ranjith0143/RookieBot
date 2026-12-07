@@ -102,6 +102,7 @@ class HelpCategorySelect(discord.ui.Select):
                 value=(
                     "• `/rank [member]` - Inspect rank card with visual progress bar (Chat + Voice XP).\n"
                     "• `/leaderboard` - Top 10 most active community members.\n"
+                    "• `/xp give / set / reset` - Admin XP controls with auto role sync.\n"
                     "• `/levelrole add [level] [role]` - Reward members with roles when they reach levels.\n"
                     "• `/levelrole list` - View all level milestone rewards."
                 ),
@@ -133,8 +134,8 @@ class HelpCategorySelect(discord.ui.Select):
                 name="Support Ticket System",
                 value=(
                     "• `/ticketsetup [channel]` - Deploy an interactive ticket launch panel.\n"
-                    "• Creates private permission-isolated support channels.\n"
-                    "• Persistent close button with automated transcripts."
+                    "• `/ticket add / remove / rename / close` - Staff commands inside active tickets.\n"
+                    "• Persistent Claim & Close buttons with automated `.txt` transcripts."
                 ),
                 inline=False,
             )
@@ -191,6 +192,7 @@ class HelpCategorySelect(discord.ui.Select):
                     "• `/remindme [time] [message]` - Scheduled timers and alerts.\n"
                     "• `/ping` & `/botinfo` - Check bot latency, uptime, and live statistics.\n"
                     "• `/schedule add / list / toggle / remove` - Recurring automated channel announcements.\n"
+                    "• `/testwelcome [kind]` - Live preview your configured welcome or leave message.\n"
                     "• `/snipe [index]` & `/editsnipe [index]` - Recover recently deleted or edited messages.\n"
                     "• `/afk [reason]` - Away status with mention auto-replies."
                 ),

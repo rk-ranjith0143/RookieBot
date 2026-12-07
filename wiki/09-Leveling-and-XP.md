@@ -20,6 +20,7 @@ Reward active community members automatically! Every message a member sends earn
 4. [`/levelrole add`](#-levelrole-add) — Auto-award a role when reaching a level
 5. [`/levelrole list`](#-levelrole-list) — See all configured level role milestones
 6. [`/levelrole remove`](#-levelrole-remove) — Delete a level milestone reward
+7. [`/xp give`, `/xp set`, `/xp reset`](#-admin-xp-controls-xp) — Adjust, set, or reset member XP & sync role rewards
 
 ---
 
@@ -184,3 +185,13 @@ Removes an existing level role milestone.
 ### 2. Exact What You See in Discord
 * **Success:** `✅ Removed role reward for Level 5.` *(Only you can see this)*
 * **Not found:** `❌ No role reward was found for Level 5.` *(Only you can see this)*
+
+---
+
+## ⚡ Admin XP Controls (`/xp`)
+
+Server administrators (`Manage Server`) can manage member XP directly, with automatic milestone level-role synchronization:
+
+* **`/xp give member:<@user> amount:<int>`** — Adds or subtracts XP (supports positive and negative numbers) and grants any unlocked `/levelrole` rewards.
+* **`/xp set member:<@user> total_xp:<0+>`** — Sets a user's cumulative XP, recalculates their level, and syncs unlocked milestone roles.
+* **`/xp reset member:<@user>`** — Resets a member's XP and level back to **Level 1 (`0 XP`)**.

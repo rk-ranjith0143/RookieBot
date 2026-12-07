@@ -5,7 +5,7 @@ An enterprise-ready, modular, multi-tenant Discord community management and util
 Engineered for 24/7 uptime, server monetization, community engagement, and multi-guild administration with SQLite async persistence and automated unit testing.
 
 > **📚 Official Command Wiki & Support Server:**
-> View complete tutorials for all 128 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
+> View complete tutorials for all 136 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
 
 ---
 
@@ -13,6 +13,7 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 
 ### 1. 📩 Support Ticket System (`cogs/tickets.py`)
 - `/ticketsetup [channel] [category] [support_role] [transcript_channel]`: Deploy an interactive persistent ticket launcher panel.
+- `/ticket add / remove / rename / close`: Manage active ticket participants, rename `ticket-*` channels, and archive `.txt` transcripts from slash commands.
 - Clicking **"📩 Open Ticket"** instantly creates a private, permission-isolated support channel for the member and staff.
 - Includes a persistent **"✋ Claim Ticket"** button for staff ownership and **"🔒 Close Ticket"** button that archives a `.txt` transcript to your transcript/mod-log channel and DMs the creator.
 
@@ -27,7 +28,8 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 ### 3. 📈 Leveling & Milestone Roles (`cogs/leveling.py`)
 - Automated **Chat XP** (`15–25 XP`, 60s cooldown) and **Voice Activity XP** (`10–20 XP/min` in active calls with anti-AFK farming filters).
 - `/rank [member]`: View dynamic rank cards with ASCII progress bars, level, current XP, and XP required for next level.
-- `/leaderboard`: Display the top 10 most active community members.
+- `/leaderboard`: Display the top 10 most active community members (plus direct **Web Leaderboard** link when dashboard is enabled).
+- `/xp give / set / reset`: Admin XP management with automatic `/levelrole` milestone syncing.
 - `/levelrole add [level] [role]`: Automatically reward members with custom vanity or perks roles upon hitting level milestones (e.g. Level 5, 10, 20).
 - `/levelrole list`: View all configured level rewards in the server.
 - `/levelrole remove [level]`: Unbind a level reward.
@@ -36,7 +38,7 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 - `/embed`: Opens an interactive Discord modal to build and publish rich announcement embeds with custom hex colors, titles, descriptions, and footers.
 
 ### 5. 👋 Customizable Welcome & Leave Greetings (`cogs/events.py`)
-- `/setwelcome [channel] [custom_message]`: Configure automated welcome cards. Supports variables `{user}`, `{username}`, `{server}`, and `{count}`.
+- `/setwelcome [channel] [custom_message]` & `/testwelcome`: Configure and preview automated welcome cards (`{user}`, `{username}`, `{server}`, `{count}`).
 - `/setleave [channel] [custom_message]`: Configure departure notices.
 - Automatic guild command sync on startup for instant availability.
 
@@ -285,16 +287,16 @@ RookieBot/
 
 ## 🧪 Automated Testing
 
-The bot includes an automated unit test suite that validates all 31 Cogs, 82 slash commands, database schema migrations, and UI components without requiring manual testing:
+The bot includes an automated unit test suite that validates all 31 Cogs, 85 slash commands, database schema migrations, and UI components without requiring manual testing:
 
 ```bash
 # Run the test suite
 python test_bot.py -v
 ```
 
-All 86 test cases pass with a 100% success rate:
+All 88 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
-- ✅ 82 Slash commands registered in command tree
+- ✅ 85 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)
 - ✅ AutoMod regex link interception & anti-spam detection
 - ✅ UI views & button custom IDs (Tickets, Roles, Suggestions, Premium, Help, Verification)

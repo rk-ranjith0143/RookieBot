@@ -32,16 +32,16 @@ Welcome to the official **RookieBot** documentation! Every single command, butto
 ### 📩 Section II: Support, Roles, Logs & Server Stats
 | Guide | What's Inside | Commands Covered |
 | :--- | :--- | :--- |
-| **[05. Support Tickets](05-Support-Tickets.md)** | Private support ticket channels with `📩 Open Ticket`, `✋ Claim Ticket` & transcripts | `/ticketsetup` |
+| **[05. Support Tickets](05-Support-Tickets.md)** | Private support ticket channels with `📩 Open Ticket`, `✋ Claim Ticket`, `/ticket` controls & transcripts | `/ticketsetup`, `/ticket add`, `/ticket remove`, `/ticket rename`, `/ticket close` |
 | **[18. Staff Applications](18-Staff-Applications.md)** | Custom 5-question modal forms & `✅ Accept` / `❌ Deny` review cards | `/apply setup`, `/apply status`, `/apply disable` |
 | **[06. Roles & Auto-Roles](06-Roles-and-AutoRoles.md)** | Button panels, dropdown menus, emoji reaction roles, manual toggling, temp roles & auto join roles | `/rolepanel`, `/rolemenu`, `/reactionrole add`, `/reactionrole remove`, `/reactionrole list`, `/role`, `/temprole`, `/autorole set`, `/autorole status`, `/autorole remove` |
-| **[07. Welcome, Leave & Audit Logs](07-Welcome-Leave-and-Audit-Logs.md)** | Join/leave cards with placeholders & 10 automatic audit log events | `/setwelcome`, `/setleave`, `/setlogs` |
+| **[07. Welcome, Leave & Audit Logs](07-Welcome-Leave-and-Audit-Logs.md)** | Join/leave cards with placeholders, `/testwelcome` preview & 10 automatic audit log events | `/setwelcome`, `/setleave`, `/testwelcome`, `/setlogs` |
 | **[08. Server Stats Counters](08-Server-Stats-Counters.md)** | Live locked voice channels displaying Total, Humans & Bots | `/serverstats setup`, `/serverstats refresh`, `/serverstats remove` |
 
 ### 📈 Section III: Leveling & Virtual Economy
 | Guide | What's Inside | Commands Covered |
 | :--- | :--- | :--- |
-| **[09. Leveling, Chat & Voice XP](09-Leveling-and-XP.md)** | Chat XP (15–25 XP/min), Voice XP (10–20 XP/min), rank progress cards, top 10 & milestone roles | `/rank`, `/leaderboard`, `/levelrole add`, `/levelrole list`, `/levelrole remove` |
+| **[09. Leveling, Chat & Voice XP](09-Leveling-and-XP.md)** | Chat XP (15–25 XP/min), Voice XP (10–20/min), rank progress cards, `/xp` admin controls & milestone roles | `/rank`, `/leaderboard`, `/levelrole add`, `/levelrole list`, `/levelrole remove`, `/xp give`, `/xp set`, `/xp reset` |
 | **[10. Virtual Economy & Shop](10-Economy-and-Shop.md)** | Wallets, richest leaderboard, daily coins, jobs, slots, rob, shop & admin eco | `/balance`, `/richest`, `/daily`, `/work`, `/pay`, `/coinflip`, `/slots`, `/rob`, `/eco give`, `/eco take`, `/shop view`, `/shop add`, `/shop remove`, `/buy`, `/inventory` |
 
 ### 💬 Section IV: Voice, Community & Automation

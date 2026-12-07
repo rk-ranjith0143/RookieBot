@@ -7,8 +7,9 @@ Greet newcomers automatically with rich profile cards or custom text templates, 
 ## 📑 Commands & Event Cards in This Guide
 1. [`/setwelcome`](#-setwelcome) — Configure automated join greetings
 2. [`/setleave`](#-setleave) — Configure automated leave notices
-3. [`/setlogs`](#-setlogs) — Configure the staff audit log channel
-4. [All 5 Audit Log Cards](#-exact-audit-log-events-logged-automatically)
+3. [`/testwelcome`](#-testwelcome) — Preview your configured welcome or leave message live
+4. [`/setlogs`](#-setlogs) — Configure the staff audit log channel
+5. [All 10 Audit Log Cards](#-exact-audit-log-events-logged-automatically)
 
 ---
 
@@ -182,3 +183,13 @@ Once `/setlogs` is active, RookieBot automatically posts these cards into `#mod-
 8. **🔨 Member Banned** (user mention, ID, and avatar)
 9. **🕊️ Member Unbanned** (user mention, ID, and avatar)
 10. **⚠️ Member Warned** (mirrored automatically whenever a mod runs `/warn`)
+
+---
+
+## 🧪 `/testwelcome`
+
+Renders an ephemeral live preview of your configured welcome greeting or leave notice using your own profile and live server member count—without waiting for someone to join or leave.
+
+* **Command Syntax:** `/testwelcome [kind: Welcome Greeting | Leave Notice]`
+* **Who Can Use It:** Members with **Manage Server** permission
+* **What You See:** Only you see the exact rendered custom template or default card embed plus which target channel is configured.

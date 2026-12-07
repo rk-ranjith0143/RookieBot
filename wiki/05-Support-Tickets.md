@@ -146,3 +146,14 @@ Staff members can click **`✋ Claim Ticket`** so the member and other moderator
    * Uploads the `.txt` transcript + **`📜 Ticket Transcript`** summary embed to your **`transcript_channel`** (or your `/setlogs` channel if no separate transcript channel was set).
    * Attempts to **DM a copy** of the transcript directly to the ticket owner (if their DMs are open).
 4. After **5 seconds**, the private ticket channel is deleted cleanly.
+
+---
+
+## 🛠️ Staff Ticket Slash Controls (`/ticket`)
+
+Inside any `#ticket-*` channel, staff members can manage participants, rename the channel, or close & archive the ticket directly via slash commands:
+
+* **`/ticket add member:<@user>`** *(Staff)* — Grants a user view and message permissions inside the current ticket channel.
+* **`/ticket remove member:<@user>`** *(Staff)* — Removes a previously added user's permissions from the ticket channel.
+* **`/ticket rename name:<slug>`** *(Staff)* — Renames the ticket channel cleanly (automatically keeping the `ticket-` prefix, e.g. `#ticket-billing`).
+* **`/ticket close`** *(Owner or Staff)* — Generates the `.txt` transcript, archives it to your transcript/mod-log channel + owner DM, and deletes the ticket channel after 5 seconds.

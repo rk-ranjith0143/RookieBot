@@ -1,17 +1,21 @@
+import os
 import random
 from typing import List, Optional
 
 import discord
-from discord import app_commands
+from discord import app_commands, ui
 from discord.ext import commands, tasks
 
 from database import (
     add_user_xp,
+    adjust_user_xp,
     get_user_level_data,
     get_top_leaderboard,
     add_level_role,
     get_level_roles,
     remove_level_role,
+    reset_user_xp,
+    set_user_xp,
 )
 
 
@@ -40,6 +44,23 @@ class Leveling(commands.Cog):
         if not self.voice_xp_loop.is_running():
             self.voice_xp_loop.start()
 
+    async def _sync_level_roles(self, guild: discord.Guild, member: discord.Member, level: int, exact_only: bool = False) -> List[discord.Role]:
+        """Grant eligible level milestone roles up to the given level."""
+        granted: List[discord.Role] = []
+        rewards = await get_level_roles(guild.id)
+        for r in rewards:
+            match = (r["level"] == level) if exact_only else (r["level"] <= level)
+            if not match:
+                continue
+            role = guild.get_role(r["role_id"])
+            if role and role not in getattr(member, "roles", []):
+                try:
+                    await member.add_roles(role, reason=f"Level {level} milestone reached")
+                    granted.append(role)
+                except discord.Forbidden:
+                    pass
+        return granted
+
     async def _grant_level_rewards_and_announce(
         self,
         guild: discord.Guild,
@@ -48,17 +69,8 @@ class Leveling(commands.Cog):
         channel: Optional[discord.abc.Messageable] = None,
     ):
         """Unlock level milestone roles and send a Level Up embed if a channel is writable."""
-        unlocked_roles_text = ""
-        rewards = await get_level_roles(guild.id)
-        for r in rewards:
-            if r["level"] == new_level:
-                role = guild.get_role(r["role_id"])
-                if role and isinstance(member, discord.Member):
-                    try:
-                        await member.add_roles(role, reason=f"Level {new_level} milestone reached")
-                        unlocked_roles_text += f"\n🎁 **Role Reward Unlocked:** {role.mention}!"
-                    except discord.Forbidden:
-                        pass
+        unlocked = await self._sync_level_roles(guild, member, new_level, exact_only=True)
+        unlocked_roles_text = "".join(f"\n🎁 **Role Reward Unlocked:** {role.mention}!" for role in unlocked)
 
         target_ch = channel or guild.system_channel
         if not target_ch:
@@ -204,7 +216,20 @@ class Leveling(commands.Cog):
 
         embed.description = "\n\n".join(lines)
         embed.set_footer(text="Earn XP by chatting in the server!")
-        await interaction.response.send_message(embed=embed)
+        web_url = os.getenv("WEB_BASE_URL", "").strip().rstrip("/")
+        if web_url.startswith("http"):
+            view = ui.View()
+            view.add_item(
+                ui.Button(
+                    label="Web Leaderboard",
+                    style=discord.ButtonStyle.link,
+                    url=f"{web_url}/leaderboard/{interaction.guild.id}",
+                    emoji="🏆",
+                )
+            )
+            await interaction.response.send_message(embed=embed, view=view)
+        else:
+            await interaction.response.send_message(embed=embed)
 
     # -----------------------------------------------------------------------
     # Level Milestone Roles
@@ -283,6 +308,64 @@ class Leveling(commands.Cog):
             await interaction.response.send_message(f"✅ Removed role reward for **Level {level}**.", ephemeral=True)
         else:
             await interaction.response.send_message(f"❌ No role reward was found for **Level {level}**.", ephemeral=True)
+
+    # -----------------------------------------------------------------------
+    # Admin XP Management
+    # -----------------------------------------------------------------------
+
+    xp_group = app_commands.Group(
+        name="xp",
+        description="Manage member XP and levels (Admin only)",
+        default_permissions=discord.Permissions(manage_guild=True),
+    )
+
+    @xp_group.command(name="give", description="Grant (or deduct with negative amount) XP to a member")
+    @app_commands.describe(member="Target member", amount="XP delta to add (e.g. 500 or -200)")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def xp_give(self, interaction: discord.Interaction, member: discord.Member, amount: app_commands.Range[int, -1000000, 1000000]):
+        if not interaction.guild or member.bot:
+            await interaction.response.send_message("❌ Specify a valid human member inside a server.", ephemeral=True)
+            return
+        new_level, rem_xp = await adjust_user_xp(interaction.guild.id, member.id, amount)
+        unlocked = await self._sync_level_roles(interaction.guild, member, new_level)
+        sign = "+" if amount >= 0 else ""
+        role_note = f"\n🎁 **Roles Synced:** {', '.join(r.mention for r in unlocked)}" if unlocked else ""
+        embed = discord.Embed(
+            title="⚡ XP Updated",
+            description=f"Adjusted {member.mention} by **{sign}{amount:,} XP**.\n**Current Progress:** Level **{new_level}** (`{rem_xp}/{new_level * 100}` XP){role_note}",
+            color=discord.Color.gold(),
+        )
+        await interaction.response.send_message(embed=embed)
+
+    @xp_group.command(name="set", description="Set a member's total cumulative XP")
+    @app_commands.describe(member="Target member", total_xp="New cumulative XP (0 or higher)")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def xp_set(self, interaction: discord.Interaction, member: discord.Member, total_xp: app_commands.Range[int, 0, 10000000]):
+        if not interaction.guild or member.bot:
+            await interaction.response.send_message("❌ Specify a valid human member inside a server.", ephemeral=True)
+            return
+        new_level, rem_xp = await set_user_xp(interaction.guild.id, member.id, total_xp)
+        unlocked = await self._sync_level_roles(interaction.guild, member, new_level)
+        role_note = f"\n🎁 **Roles Synced:** {', '.join(r.mention for r in unlocked)}" if unlocked else ""
+        embed = discord.Embed(
+            title="✏️ Member XP Set",
+            description=f"Set {member.mention} to **{total_xp:,} total XP**.\n**New Standing:** Level **{new_level}** (`{rem_xp}/{new_level * 100}` XP){role_note}",
+            color=discord.Color.blurple(),
+        )
+        await interaction.response.send_message(embed=embed)
+
+    @xp_group.command(name="reset", description="Reset a member's XP and level back to Level 1")
+    @app_commands.describe(member="Target member to reset")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def xp_reset(self, interaction: discord.Interaction, member: discord.Member):
+        if not interaction.guild:
+            await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
+            return
+        existed = await reset_user_xp(interaction.guild.id, member.id)
+        if existed:
+            await interaction.response.send_message(f"✅ Reset {member.mention}'s XP and level back to **Level 1 (`0 XP`)**.")
+        else:
+            await interaction.response.send_message(f"ℹ️ {member.mention} had no recorded XP to reset.", ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

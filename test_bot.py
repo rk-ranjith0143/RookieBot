@@ -1,6 +1,6 @@
 """Automated Test Suite for RookieBot.
 
-Validates all 31 Cogs, 82 Slash Commands, Database Operations, Web Dashboard,
+Validates all 31 Cogs, 85 Slash Commands, Database Operations, Web Dashboard,
 Auto-Mod Regex, UI Modals/Buttons/Views, Gamification, and Monetization.
 """
 
@@ -112,8 +112,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             f"Missing or mismatched cogs: {expected_cogs - loaded_cogs}",
         )
 
-    def test_all_82_slash_commands_registered(self):
-        """Verify all 82 application commands are present in the command tree."""
+    def test_all_85_slash_commands_registered(self):
+        """Verify all 85 application commands are present in the command tree."""
         expected_commands = {
             "8ball",
             "afk",
@@ -184,6 +184,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "tempban",
             "temprole",
             "tempvc",
+            "testwelcome",
+            "ticket",
             "ticketsetup",
             "timeout",
             "unban",
@@ -197,6 +199,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "warn",
             "warnings",
             "work",
+            "xp",
         }
         registered_commands = {cmd.name for cmd in self.bot.tree.get_commands()}
         self.assertEqual(
@@ -285,6 +288,20 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(board), 2)
         self.assertEqual(board[0]["user_id"], user1)
         self.assertEqual(board[1]["user_id"], user2)
+
+    async def test_admin_xp_adjust_set_reset(self):
+        """Verify admin XP set, give/deduct adjustment, and reset database helpers."""
+        gid, uid = 223344, 9001
+        lvl, rem = await database.set_user_xp(gid, uid, 350)  # 100 (Lv1) + 200 (Lv2) + 50 remainder
+        self.assertEqual((lvl, rem), (3, 50))
+
+        lvl2, rem2 = await database.adjust_user_xp(gid, uid, -200)  # 150 total -> Lv2, 50 rem
+        self.assertEqual((lvl2, rem2), (2, 50))
+
+        self.assertTrue(await database.reset_user_xp(gid, uid))
+        self.assertFalse(await database.reset_user_xp(gid, uid))
+        rank, cur_lvl, cur_xp, _ = await database.get_user_level_data(gid, uid)
+        self.assertEqual((rank, cur_lvl, cur_xp), (1, 1, 0))
 
     async def test_afk_database_operations(self):
         """Verify setting, retrieving, and clearing user AFK states."""
@@ -1121,6 +1138,16 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(health_resp.status, 200)
             self.assertEqual((await health_resp.json())["status"], "ok")
 
+            stats_resp = await client.get("/api/stats")
+            self.assertEqual(stats_resp.status, 200)
+            stats_json = await stats_resp.json()
+            self.assertEqual(stats_json["guilds"], 12)
+            self.assertEqual(stats_json["users"], 3450)
+
+            pub_lb = await client.get("/leaderboard/445566")
+            self.assertEqual(pub_lb.status, 200)
+            self.assertIn("Public Leaderboards", await pub_lb.text())
+
             cmds_resp = await client.get("/commands")
             self.assertEqual(cmds_resp.status, 200)
             cmds_html = await cmds_resp.text()
@@ -1193,6 +1220,36 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
                 allow_redirects=False,
             )
             self.assertIsNone(await database.get_counting_settings(445566))
+
+            # Starboard setup & disable via web form
+            await client.post(
+                "/dashboard/445566/starboard",
+                data={"csrf": "csrf_tok_123", "action": "set", "channel_id": "990011", "threshold": "5"},
+                allow_redirects=False,
+            )
+            sb_cfg = await database.get_starboard_settings(445566)
+            self.assertEqual(sb_cfg["threshold"], 5)
+            await client.post(
+                "/dashboard/445566/starboard",
+                data={"csrf": "csrf_tok_123", "action": "disable"},
+                allow_redirects=False,
+            )
+            self.assertEqual((await database.get_starboard_settings(445566))["is_enabled"], 0)
+
+            # Auto-Responder add & delete via web form
+            await client.post(
+                "/dashboard/445566/autoresponders",
+                data={"csrf": "csrf_tok_123", "action": "add", "trigger": "helpdesk", "response": "Visit #support", "is_exact": "1"},
+                allow_redirects=False,
+            )
+            ars = await database.get_autoresponders(445566)
+            self.assertEqual(len(ars), 1)
+            await client.post(
+                "/dashboard/445566/autoresponders",
+                data={"csrf": "csrf_tok_123", "action": "delete", "responder_id": str(ars[0]["id"])},
+                allow_redirects=False,
+            )
+            self.assertEqual(len(await database.get_autoresponders(445566)), 0)
 
             # Schedule create, toggle & delete via web form
             await client.post(
@@ -1485,7 +1542,14 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         await lvl.rank.callback(lvl, interaction, member=None)
         await lvl.levelrole_add.callback(lvl, interaction, level=5, role=mock_role)
         await lvl.levelrole_list.callback(lvl, interaction)
+        await lvl.xp_give.callback(lvl, interaction, member=user, amount=200)
+        await lvl.xp_set.callback(lvl, interaction, member=user, total_xp=500)
+        await lvl.xp_reset.callback(lvl, interaction, member=user)
         await lvl.levelrole_remove.callback(lvl, interaction, level=5)
+
+        events_cog = self.bot.get_cog("Events")
+        await events_cog.testwelcome.callback(events_cog, interaction, kind="welcome")
+        await events_cog.testwelcome.callback(events_cog, interaction, kind="leave")
 
         # Voice Activity XP check (requires >=2 active non-deafened humans)
         guild.afk_channel = None
@@ -1606,6 +1670,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         ticket_ch.topic = f"Support ticket for TestUser (ID: {user.id})"
         ticket_ch.send = AsyncMock()
         ticket_ch.edit = AsyncMock()
+        ticket_ch.set_permissions = AsyncMock()
         ticket_ch.delete = AsyncMock()
 
         msg_entry = MagicMock()
@@ -1636,6 +1701,12 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         ticket_interaction.response = AsyncMock()
         ticket_interaction.response.edit_message = AsyncMock()
         ticket_interaction.response.send_message = AsyncMock()
+
+        await tix.ticket_add.callback(tix, ticket_interaction, member=target_user)
+        await tix.ticket_remove.callback(tix, ticket_interaction, member=target_user)
+        await tix.ticket_rename.callback(tix, ticket_interaction, name="billing-help")
+        ticket_ch.set_permissions.assert_called()
+        ticket_ch.edit.assert_called()
 
         close_view_inst = CloseTicketView()
         await close_view_inst.claim_ticket.callback(ticket_interaction)

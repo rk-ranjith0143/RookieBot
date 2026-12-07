@@ -698,6 +698,77 @@ async def add_user_xp(
     return await asyncio.to_thread(_add_user_xp_sync, guild_id, user_id, amount, cooldown_seconds)
 
 
+def _normalize_xp_to_level(total_xp: int) -> Tuple[int, int]:
+    """Convert non-negative cumulative XP into (level, remaining_xp_in_level)."""
+    remaining = max(0, int(total_xp))
+    level = 1
+    while remaining >= level * 100:
+        remaining -= level * 100
+        level += 1
+    return level, remaining
+
+
+def _cumulative_xp(level: int, xp: int) -> int:
+    lvl = max(1, int(level))
+    rem = max(0, int(xp))
+    prior = sum(i * 100 for i in range(1, lvl))
+    return prior + rem
+
+
+def _set_user_xp_sync(guild_id: int, user_id: int, total_xp: int) -> Tuple[int, int]:
+    level, xp = _normalize_xp_to_level(total_xp)
+    now = time.time()
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_levels (guild_id, user_id, xp, level, last_xp_time)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                xp = excluded.xp,
+                level = excluded.level,
+                last_xp_time = excluded.last_xp_time
+            """,
+            (guild_id, user_id, xp, level, now),
+        )
+        conn.commit()
+    return level, xp
+
+
+async def set_user_xp(guild_id: int, user_id: int, total_xp: int) -> Tuple[int, int]:
+    return await asyncio.to_thread(_set_user_xp_sync, guild_id, user_id, total_xp)
+
+
+def _adjust_user_xp_sync(guild_id: int, user_id: int, delta: int) -> Tuple[int, int]:
+    with _get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT xp, level FROM user_levels WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        )
+        row = cursor.fetchone()
+        current_total = _cumulative_xp(row["level"], row["xp"]) if row else 0
+    return _set_user_xp_sync(guild_id, user_id, max(0, current_total + int(delta)))
+
+
+async def adjust_user_xp(guild_id: int, user_id: int, delta: int) -> Tuple[int, int]:
+    return await asyncio.to_thread(_adjust_user_xp_sync, guild_id, user_id, delta)
+
+
+def _reset_user_xp_sync(guild_id: int, user_id: int) -> bool:
+    with _get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "DELETE FROM user_levels WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+async def reset_user_xp(guild_id: int, user_id: int) -> bool:
+    return await asyncio.to_thread(_reset_user_xp_sync, guild_id, user_id)
+
+
 def _get_user_level_data_sync(guild_id: int, user_id: int) -> Tuple[int, int, int, int]:
     with _get_connection() as conn:
         cursor = conn.cursor()

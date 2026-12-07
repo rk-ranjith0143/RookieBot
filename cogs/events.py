@@ -183,35 +183,16 @@ class Events(commands.Cog):
         else:
             await interaction.response.send_message("🛑 Leave notices have been **disabled**.", ephemeral=True)
 
-    @commands.Cog.listener()
-    async def on_member_join(self, member: discord.Member):
-        """Greet new members automatically when they join the server."""
-        guild = member.guild
-        settings = await get_guild_settings(guild.id)
-
-        custom_cid = settings.get("welcome_channel_id")
-        if not custom_cid:
-            return
-
-        target_channel = guild.get_channel(custom_cid)
-        if not target_channel or not target_channel.permissions_for(guild.me).send_messages:
-            return
-
-        custom_tpl = settings.get("welcome_message")
+    def _build_welcome_message(self, member: discord.Member, guild: discord.Guild, custom_tpl: Optional[str]):
         if custom_tpl:
-            rendered_text = (
+            rendered = (
                 custom_tpl.replace("{user}", member.mention)
                 .replace("{username}", member.name)
                 .replace("{server}", guild.name)
                 .replace("{count}", str(guild.member_count))
             )
-            try:
-                await target_channel.send(rendered_text)
-                return
-            except discord.HTTPException:
-                pass
+            return rendered, None
 
-        # Default rich card embed
         embed = discord.Embed(
             title=f"👋 Welcome to {guild.name}!",
             description=(
@@ -233,9 +214,71 @@ class Events(commands.Cog):
             inline=True,
         )
         embed.set_footer(text=f"User ID: {member.id}")
+        return f"Welcome {member.mention}!", embed
 
+    def _build_leave_message(self, member: discord.Member, guild: discord.Guild, custom_tpl: Optional[str]):
+        if custom_tpl:
+            rendered = (
+                custom_tpl.replace("{username}", member.name)
+                .replace("{server}", guild.name)
+                .replace("{count}", str(guild.member_count))
+            )
+            return rendered, None
+
+        embed = discord.Embed(
+            title="👋 Goodbye!",
+            description=f"**{member}** has left the server. We now have **{guild.member_count}** members.",
+            color=discord.Color.dark_grey(),
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.set_thumbnail(url=member.display_avatar.url)
+        return None, embed
+
+    @app_commands.command(name="testwelcome", description="Preview your server's configured welcome or leave message")
+    @app_commands.describe(kind="Which greeting card/message to preview")
+    @app_commands.choices(
+        kind=[
+            app_commands.Choice(name="Welcome Greeting", value="welcome"),
+            app_commands.Choice(name="Leave Notice", value="leave"),
+        ]
+    )
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def testwelcome(self, interaction: discord.Interaction, kind: str = "welcome"):
+        """Send an ephemeral live preview of the welcome or leave greeting."""
+        guild = interaction.guild
+        if not guild:
+            await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
+            return
+        settings = await get_guild_settings(guild.id)
+        if kind == "leave":
+            cid = settings.get("leave_channel_id")
+            text, embed = self._build_leave_message(interaction.user, guild, settings.get("leave_message"))
+            label = f"Target channel: <#{cid}>" if cid else "⚠️ No leave channel set yet (`/setleave`)"
+        else:
+            cid = settings.get("welcome_channel_id")
+            text, embed = self._build_welcome_message(interaction.user, guild, settings.get("welcome_message"))
+            label = f"Target channel: <#{cid}>" if cid else "⚠️ No welcome channel set yet (`/setwelcome`)"
+        prefix = f"🧪 **{kind.title()} Preview** ({label})\n"
+        content = f"{prefix}{text}" if text else prefix
+        await interaction.response.send_message(content=content, embed=embed, ephemeral=True)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        """Greet new members automatically when they join the server."""
+        guild = member.guild
+        settings = await get_guild_settings(guild.id)
+
+        custom_cid = settings.get("welcome_channel_id")
+        if not custom_cid:
+            return
+
+        target_channel = guild.get_channel(custom_cid)
+        if not target_channel or not target_channel.permissions_for(guild.me).send_messages:
+            return
+
+        content, embed = self._build_welcome_message(member, guild, settings.get("welcome_message"))
         try:
-            await target_channel.send(content=f"Welcome {member.mention}!", embed=embed)
+            await target_channel.send(content=content, embed=embed)
         except discord.HTTPException as e:
             print(f"Failed to send welcome message in {guild.name}: {e}")
 
@@ -253,28 +296,9 @@ class Events(commands.Cog):
         if not target_channel or not target_channel.permissions_for(guild.me).send_messages:
             return
 
-        custom_tpl = settings.get("leave_message")
-        if custom_tpl:
-            rendered_text = (
-                custom_tpl.replace("{username}", member.name)
-                .replace("{server}", guild.name)
-                .replace("{count}", str(guild.member_count))
-            )
-            try:
-                await target_channel.send(rendered_text)
-                return
-            except discord.HTTPException:
-                pass
-
-        embed = discord.Embed(
-            title="👋 Goodbye!",
-            description=f"**{member}** has left the server. We now have **{guild.member_count}** members.",
-            color=discord.Color.dark_grey(),
-            timestamp=discord.utils.utcnow(),
-        )
-        embed.set_thumbnail(url=member.display_avatar.url)
+        content, embed = self._build_leave_message(member, guild, settings.get("leave_message"))
         try:
-            await target_channel.send(embed=embed)
+            await target_channel.send(content=content, embed=embed)
         except discord.HTTPException:
             pass
 
