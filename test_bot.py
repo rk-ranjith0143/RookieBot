@@ -1,6 +1,6 @@
 """Automated Test Suite for RookieBot.
 
-Validates all 31 Cogs, 85 Slash Commands, Database Operations, Web Dashboard,
+Validates all 31 Cogs, 86 Slash Commands, Database Operations, Web Dashboard,
 Auto-Mod Regex, UI Modals/Buttons/Views, Gamification, and Monetization.
 """
 
@@ -112,8 +112,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             f"Missing or mismatched cogs: {expected_cogs - loaded_cogs}",
         )
 
-    def test_all_85_slash_commands_registered(self):
-        """Verify all 85 application commands are present in the command tree."""
+    def test_all_86_slash_commands_registered(self):
+        """Verify all 86 application commands are present in the command tree."""
         expected_commands = {
             "8ball",
             "afk",
@@ -196,6 +196,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "verifyremove",
             "verifysetup",
             "verifystatus",
+            "vote",
             "warn",
             "warnings",
             "work",
@@ -1310,6 +1311,45 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(sqlite3.ProgrammingError):
             conn.execute("SELECT 1")
 
+    async def test_topgg_stats_sync(self):
+        """Verify Top.gg server count sync skips when unconfigured and posts valid stats payload when enabled."""
+        import aiohttp.test_utils
+        from aiohttp import web
+        from unittest.mock import patch
+
+        events_cog = self.bot.get_cog("Events")
+        with patch.dict(os.environ, {"TOPGG_TOKEN": ""}, clear=False):
+            self.assertIsNone(await events_cog._post_topgg_stats())
+
+        received = []
+
+        async def fake_topgg(request):
+            auth = request.headers.get("Authorization", "")
+            body = await request.json()
+            received.append((auth, body))
+            if not auth.startswith("Bearer "):
+                return web.Response(status=401)
+            return web.json_response({"ok": True})
+
+        app = web.Application()
+        app.router.add_post("/api/bots/{bot_id}/stats", fake_topgg)
+        async with aiohttp.test_utils.TestServer(app) as srv:
+            endpoint = str(srv.make_url("/api/bots/1573972129605492856/stats"))
+            with patch.dict(
+                os.environ,
+                {
+                    "TOPGG_TOKEN": "test_topgg_token",
+                    "TOPGG_API_URL": endpoint,
+                    "DISCORD_CLIENT_ID": "1573972129605492856",
+                },
+                clear=False,
+            ):
+                status = await events_cog._post_topgg_stats()
+        self.assertEqual(status, 200)
+        self.assertEqual(len(received), 2)
+        self.assertEqual(received[1][0], "Bearer test_topgg_token")
+        self.assertIn("server_count", received[1][1])
+
     # -----------------------------------------------------------------------
     # 4. UI Components, Colors, and Views
     # -----------------------------------------------------------------------
@@ -1499,6 +1539,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         util = self.bot.get_cog("Utility")
         await util.slash_ping.callback(util, interaction)
         await util.botinfo.callback(util, interaction)
+        await util.vote.callback(util, interaction)
         await util.hello.callback(util, interaction)
         await util.roll.callback(util, interaction, sides=6)
         await util.eight_ball.callback(util, interaction, question="Will RookieBot scale?")

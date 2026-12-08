@@ -1,6 +1,7 @@
 import os
 from typing import Optional
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -17,6 +18,8 @@ class Events(commands.Cog):
     def cog_unload(self):
         if self.telemetry_loop.is_running():
             self.telemetry_loop.cancel()
+        if self.topgg_sync_loop.is_running():
+            self.topgg_sync_loop.cancel()
 
     async def _sync_telemetry(self):
         """Publish live bot guild/user/command counts to shared SQLite telemetry."""
@@ -29,12 +32,46 @@ class Events(commands.Cog):
         except Exception:
             pass
 
+    async def _post_topgg_stats(self) -> Optional[int]:
+        """Push live server count to Top.gg when TOPGG_TOKEN is configured."""
+        token = os.getenv("TOPGG_TOKEN", "").strip()
+        if not token:
+            return None
+        bot_id = str(self.bot.user.id) if self.bot.user else os.getenv("DISCORD_CLIENT_ID", "").strip()
+        if not bot_id:
+            return None
+
+        url = os.getenv("TOPGG_API_URL", f"https://top.gg/api/bots/{bot_id}/stats").strip()
+        payload = {"server_count": len(self.bot.guilds)}
+        timeout = aiohttp.ClientTimeout(total=10)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                headers = {"Authorization": token, "Content-Type": "application/json"}
+                async with session.post(url, json=payload, headers=headers) as resp:
+                    if resp.status == 401 and not token.lower().startswith("bearer "):
+                        headers["Authorization"] = f"Bearer {token}"
+                        async with session.post(url, json=payload, headers=headers) as retry_resp:
+                            return retry_resp.status
+                    return resp.status
+        except Exception:
+            return None
+
     @tasks.loop(minutes=5.0)
     async def telemetry_loop(self):
         await self._sync_telemetry()
 
     @telemetry_loop.before_loop
     async def before_telemetry_loop(self):
+        await self.bot.wait_until_ready()
+
+    @tasks.loop(minutes=30.0)
+    async def topgg_sync_loop(self):
+        status = await self._post_topgg_stats()
+        if status and status >= 400:
+            print(f"Top.gg stats sync returned HTTP {status}")
+
+    @topgg_sync_loop.before_loop
+    async def before_topgg_sync_loop(self):
         await self.bot.wait_until_ready()
 
     async def _update_presence(self):
@@ -58,6 +95,12 @@ class Events(commands.Cog):
         await self._sync_telemetry()
         if not self.telemetry_loop.is_running():
             self.telemetry_loop.start()
+        if os.getenv("TOPGG_TOKEN", "").strip():
+            status = await self._post_topgg_stats()
+            if status and 200 <= status < 300:
+                print(f"Top.gg stats synced ({len(self.bot.guilds)} server(s)).")
+            if not self.topgg_sync_loop.is_running():
+                self.topgg_sync_loop.start()
         print(f"RookieBot is ready across {len(self.bot.guilds)} server(s)!")
 
     @commands.Cog.listener()

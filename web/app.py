@@ -332,7 +332,7 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
 </head>
 <body>
   <nav class="nav">
-    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 85 Commands</span></a>
+    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 86 Commands</span></a>
     <div class="nav-links">
       <a class="btn btn-ghost" href="/commands">Commands</a>
       <a class="btn btn-ghost" href="https://github.com/rk-ranjith0143/RookieBot/wiki" target="_blank" rel="noopener">Wiki</a>
@@ -417,7 +417,7 @@ class RookieWebDashboard:
         telemetry = await database.get_bot_telemetry()
         if not telemetry:
             return web.json_response(
-                {"status": "ok", "online": False, "guilds": 0, "users": 0, "commands": 85, "uptime_seconds": 0}
+                {"status": "ok", "online": False, "guilds": 0, "users": 0, "commands": 86, "uptime_seconds": 0}
             )
         started_at = float(telemetry.get("started_at") or 0)
         uptime_sec = max(0, int(time.time() - started_at)) if started_at > 0 else 0
@@ -524,7 +524,7 @@ class RookieWebDashboard:
                 ("/snipe / /editsnipe", "Recover up to 10 recent deleted or edited messages per channel"),
                 ("/remindme / /afk / /embed", "Timers, AFK auto-replies & modal announcement builder"),
                 ("/serverinfo / /userinfo / /avatar / /roll / /8ball", "Server/member diagnostics and fun utilities"),
-                ("/botinfo / /ping / /help / !help / !ping / !sync", "Live bot status, latency, interactive help & admin sync"),
+                ("/botinfo / /ping / /vote / /help / !help / !ping / !sync", "Live bot status, latency, voting links, interactive help & sync"),
                 ("/premium / /redeem / /license", "Free Tier overview, $1/mo Premium upgrade & license keys"),
             ]),
         ]
@@ -540,7 +540,7 @@ class RookieWebDashboard:
 
         body = f"""
         <h2 style="margin-top:0;">📚 RookieBot Command Directory</h2>
-        <p class="muted" style="margin-bottom:16px;">All <strong>85 slash commands</strong> and prefix commands (<strong>136</strong> total workflows).</p>
+        <p class="muted" style="margin-bottom:16px;">All <strong>86 slash commands</strong> and prefix commands (<strong>137</strong> total workflows).</p>
         <input id="cmdFilter" type="text" placeholder="Search commands (e.g. tempban, reactionrole, slots, counting)..." oninput="filterCmds(this.value)" />
         {"".join(cards_html)}
         <script>
@@ -562,7 +562,7 @@ class RookieWebDashboard:
         telemetry = await database.get_bot_telemetry()
         guild_str = f"{telemetry['guild_count']:,}" if telemetry and telemetry.get("guild_count") else "Live"
         user_str = f"{telemetry['user_count']:,}" if telemetry and telemetry.get("user_count") else "Active"
-        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "85"
+        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "86"
         is_recent = bool(telemetry and (time.time() - float(telemetry.get("updated_at", 0)) < 900))
         status_pill = '<span class="pill pill-green">🟢 Bot Online 24/7</span>' if is_recent else '<span class="pill pill-muted">⚡ Ready</span>'
 

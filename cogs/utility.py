@@ -378,9 +378,22 @@ class Utility(commands.Cog):
         )
         await interaction.response.send_message(embed=embed)
 
+    def _get_bot_urls(self) -> Dict[str, str]:
+        client_id = os.getenv("DISCORD_CLIENT_ID", "1573972129605492856").strip() or "1573972129605492856"
+        return {
+            "client_id": client_id,
+            "invite": f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=1391856053494&scope=bot%20applications.commands",
+            "web": os.getenv("WEB_BASE_URL", "").strip(),
+            "wiki": "https://github.com/rk-ranjith0143/RookieBot/wiki",
+            "support": os.getenv("SUPPORT_SERVER_URL", "https://discord.gg/BTsTUhSspt").strip(),
+            "topgg_vote": os.getenv("TOPGG_VOTE_URL", "").strip() or f"https://top.gg/bot/{client_id}/vote",
+            "dbl_vote": os.getenv("DBL_VOTE_URL", "").strip() or f"https://discordbotlist.com/bots/{client_id}/upvote",
+            "app_dir": os.getenv("APP_DIRECTORY_URL", "").strip() or f"https://discord.com/application-directory/{client_id}",
+        }
+
     @app_commands.command(name="botinfo", description="View RookieBot's live statistics, uptime, and quick links")
     async def botinfo(self, interaction: discord.Interaction):
-        """Display live bot telemetry and Invite/Dashboard/Wiki link buttons."""
+        """Display live bot telemetry and Invite/Dashboard/Wiki/Support link buttons."""
         latency_ms = self._get_latency_ms()
         guild_count = len(self.bot.guilds)
         member_total = sum((g.member_count or 0) for g in self.bot.guilds)
@@ -402,24 +415,50 @@ class Utility(commands.Cog):
         embed.add_field(name="⏱️ Uptime", value=f"`{self._format_uptime()}`", inline=True)
         embed.add_field(name="🐍 Runtime", value=f"Python `{platform.python_version()}` • discord.py `{discord.__version__}`", inline=True)
 
+        urls = self._get_bot_urls()
         view = ui.View()
-        client_id = os.getenv("DISCORD_CLIENT_ID", "1573972129605492856")
-        invite_url = f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=1391856053494&scope=bot%20applications.commands"
-        view.add_item(ui.Button(label="Invite Bot", style=discord.ButtonStyle.link, url=invite_url, emoji="➕"))
-        web_url = os.getenv("WEB_BASE_URL", "").strip()
-        if web_url.startswith("http"):
-            view.add_item(ui.Button(label="Web Dashboard", style=discord.ButtonStyle.link, url=web_url, emoji="🌐"))
-        view.add_item(
-            ui.Button(
-                label="Command Wiki",
-                style=discord.ButtonStyle.link,
-                url="https://github.com/rk-ranjith0143/RookieBot/wiki",
-                emoji="📚",
-            )
+        view.add_item(ui.Button(label="Invite Bot", style=discord.ButtonStyle.link, url=urls["invite"], emoji="➕"))
+        if urls["web"].startswith("http"):
+            view.add_item(ui.Button(label="Web Dashboard", style=discord.ButtonStyle.link, url=urls["web"], emoji="🌐"))
+        view.add_item(ui.Button(label="Command Wiki", style=discord.ButtonStyle.link, url=urls["wiki"], emoji="📚"))
+        if urls["support"].startswith("http"):
+            view.add_item(ui.Button(label="Support Server", style=discord.ButtonStyle.link, url=urls["support"], emoji="💬"))
+        await interaction.response.send_message(embed=embed, view=view)
+
+    @app_commands.command(name="vote", description="Support RookieBot by voting on Top.gg, DiscordBotList & Discord App Directory")
+    async def vote(self, interaction: discord.Interaction):
+        """Display direct voting and support links with quick-action buttons."""
+        urls = self._get_bot_urls()
+        guild_count = len(self.bot.guilds)
+        embed = discord.Embed(
+            title="🗳️ Vote & Support RookieBot!",
+            description=(
+                f"Enjoying **RookieBot** across **{guild_count:,}** server(s)? "
+                "Upvoting helps new communities discover the bot and supports ongoing free hosting!\n\n"
+                "• 🏆 **[Vote on Top.gg]({topgg})**\n"
+                "• 🗳️ **[Vote on DiscordBotList]({dbl})**\n"
+                "• ⭐ **[View on Discord App Directory]({appdir})**\n"
+                "• 💬 **[Join Support Server]({support})**"
+            ).format(
+                topgg=urls["topgg_vote"],
+                dbl=urls["dbl_vote"],
+                appdir=urls["app_dir"],
+                support=urls["support"] or urls["wiki"],
+            ),
+            color=discord.Color.gold(),
+            timestamp=discord.utils.utcnow(),
         )
-        support_url = os.getenv("SUPPORT_SERVER_URL", "https://discord.gg/BTsTUhSspt").strip()
-        if support_url.startswith("http"):
-            view.add_item(ui.Button(label="Support Server", style=discord.ButtonStyle.link, url=support_url, emoji="💬"))
+        if self.bot.user and self.bot.user.display_avatar:
+            embed.set_thumbnail(url=self.bot.user.display_avatar.url)
+        embed.set_footer(text="Thank you for supporting RookieBot!")
+
+        view = ui.View()
+        view.add_item(ui.Button(label="Top.gg", style=discord.ButtonStyle.link, url=urls["topgg_vote"], emoji="🏆"))
+        view.add_item(ui.Button(label="DiscordBotList", style=discord.ButtonStyle.link, url=urls["dbl_vote"], emoji="🗳️"))
+        view.add_item(ui.Button(label="App Directory", style=discord.ButtonStyle.link, url=urls["app_dir"], emoji="⭐"))
+        if urls["support"].startswith("http"):
+            view.add_item(ui.Button(label="Support Server", style=discord.ButtonStyle.link, url=urls["support"], emoji="💬"))
+        view.add_item(ui.Button(label="Invite Bot", style=discord.ButtonStyle.link, url=urls["invite"], emoji="➕"))
         await interaction.response.send_message(embed=embed, view=view)
 
 

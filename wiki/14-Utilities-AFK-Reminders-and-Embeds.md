@@ -19,9 +19,10 @@ All everyday server utilities, profile lookup cards, interactive announcement em
 12. [`/editsnipe`](#-editsnipe) — View before/after text of recently edited messages
 13. [`/ping`](#-ping) — Check bot WebSocket latency and uptime
 14. [`/botinfo`](#-botinfo) — View live bot stats, version info, and quick links
-15. [`!help`](#-help-prefix-command) — Open interactive help menu via `!` prefix
-16. [`!ping`](#-ping-prefix-command) — Check bot latency in milliseconds
-17. [`!sync`](#-sync-prefix-command) — Force-sync slash commands *(Admin)*
+15. [`/vote`](#-vote) — Support RookieBot with direct Top.gg, DiscordBotList & App Directory vote links
+16. [`!help`](#-help-prefix-command) — Open interactive help menu via `!` prefix
+17. [`!ping`](#-ping-prefix-command) — Check bot latency in milliseconds
+18. [`!sync`](#-sync-prefix-command) — Force-sync slash commands *(Admin)*
 
 ---
 
@@ -271,6 +272,15 @@ Check RookieBot's live WebSocket latency and current process uptime.
 Display live operational telemetry for RookieBot, including connected servers, total members reached, WebSocket latency, loaded cogs and slash commands, uptime, runtime versions (`Python` / `discord.py`), and quick-action buttons (Invite, Web Dashboard, Command Wiki).
 
 * **Usage:** `/botinfo`
+* **Access:** Everyone
+
+---
+
+## 🗳️ `/vote`
+
+Support RookieBot by upvoting on bot directories! Displays live server count and clickable buttons for **Top.gg**, **DiscordBotList**, **Discord App Directory**, **Support Server**, and **Invite Bot**.
+
+* **Usage:** `/vote`
 * **Access:** Everyone
 
 ---
