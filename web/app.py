@@ -28,6 +28,22 @@ SESSION_TTL_SECONDS = 86400 * 7
 DEFAULT_SUPPORT_URL = "https://discord.gg/BTsTUhSspt"
 _EPHEMERAL_SECRET = secrets.token_hex(32)
 
+_DASHBOARD_ERRORS: Dict[str, str] = {
+    "blacklist_limit": "Blacklist limit reached (100 max).",
+    "invalid_counting_channel": "Please select a valid Counting channel.",
+    "invalid_starboard_channel": "Please select a valid Starboard channel.",
+    "empty_autoresponder": "Trigger and response cannot be empty.",
+    "autoresponder_limit": "Auto-responder limit reached (50 max).",
+    "missing_schedule_channel": "Please pick a target channel for the schedule.",
+    "invalid_schedule": "Interval must be between 1m and 30d and message cannot be empty.",
+}
+
+_SECURITY_HEADERS: Dict[str, str] = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
 
 def _get_config() -> Dict[str, str]:
     base_url = os.getenv("WEB_BASE_URL", "http://localhost:8080").rstrip("/")
@@ -85,7 +101,29 @@ def verify_payload(token: Optional[str], secret: str, max_age: int = SESSION_TTL
 
 
 def _esc(val: Any) -> str:
-    return html.escape(str(val or ""), quote=True)
+    return html.escape("" if val is None else str(val), quote=True)
+
+
+def _parse_guild_id(raw: str) -> Optional[int]:
+    if not raw or not raw.isascii() or not raw.isdigit():
+        return None
+    val = int(raw)
+    return val if val > 0 else None
+
+
+def _html_response(
+    title: str,
+    body: str,
+    session: Optional[Dict[str, Any]] = None,
+    client_id: str = "1573972129605492856",
+    status: int = 200,
+) -> web.Response:
+    return web.Response(
+        text=_page_shell(title, body, session=session, client_id=client_id),
+        content_type="text/html",
+        status=status,
+        headers=_SECURITY_HEADERS,
+    )
 
 
 def _has_manage_perms(perm_str: Any) -> bool:
@@ -429,10 +467,7 @@ class RookieWebDashboard:
                 blocks.append(f"<p style='margin:6px 0;'>{_esc(line)}</p>")
 
         body = f'<div class="card">{"".join(blocks)}</div>'
-        return web.Response(
-            text=_page_shell(title, body, session=session, client_id=client_id),
-            content_type="text/html",
-        )
+        return _html_response(title, body, session=session, client_id=client_id)
 
     async def terms_page(self, request: web.Request) -> web.Response:
         cfg = _get_config()
@@ -517,10 +552,7 @@ class RookieWebDashboard:
         }}
         </script>
         """
-        return web.Response(
-            text=_page_shell("Commands", body, session=session, client_id=cfg["client_id"]),
-            content_type="text/html",
-        )
+        return _html_response("Commands", body, session=session, client_id=cfg["client_id"])
 
     async def home(self, request: web.Request) -> web.Response:
         cfg = _get_config()
@@ -585,21 +617,18 @@ class RookieWebDashboard:
           </p>
         </section>
         """
-        return web.Response(
-            text=_page_shell("All-in-One Discord Suite", body, session=session, client_id=cfg["client_id"]),
-            content_type="text/html",
-        )
+        return _html_response("All-in-One Discord Suite", body, session=session, client_id=cfg["client_id"])
 
     async def public_leaderboard(self, request: web.Request) -> web.Response:
         cfg = _get_config()
         session = self._get_session(request, cfg)
-        gid_str = request.match_info["guild_id"]
-        if not gid_str.isdigit():
+        gid = _parse_guild_id(request.match_info["guild_id"])
+        if gid is None:
             return web.Response(text="Invalid server ID.", status=400)
-        gid = int(gid_str)
 
-        bot_guild = await self._discord_bot_get(f"/guilds/{gid}", cfg)
-        guild_name = bot_guild.get("name") if isinstance(bot_guild, dict) and bot_guild.get("name") else f"Server #{gid}"
+        bot_guild = await self._discord_bot_get(f"/guilds/{gid:d}", cfg)
+        raw_name = bot_guild.get("name") if isinstance(bot_guild, dict) and bot_guild.get("name") else f"Server #{gid:d}"
+        safe_guild_name = html.escape(str(raw_name), quote=True)
 
         top_xp = await database.get_top_leaderboard(gid, limit=10)
         top_eco = await database.get_top_balances(gid, limit=10)
@@ -622,7 +651,7 @@ class RookieWebDashboard:
         cnt_html = _rows(top_cnt, lambda r: f"✅ {r['correct_counts']:,} counts", "No counting stats yet.")
         inv_html = _rows(top_inv, lambda r: f"📨 {r['total']} invites", "No invites tracked yet.")
         streak_badge = (
-            f'<span class="pill pill-green">🔢 Streak: {counting_cfg["current_count"]} (Best: {counting_cfg["high_score"]})</span>'
+            f'<span class="pill pill-green">🔢 Streak: {int(counting_cfg["current_count"])} (Best: {int(counting_cfg["high_score"])})</span>'
             if counting_cfg
             else '<span class="pill pill-muted">Counting Not Configured</span>'
         )
@@ -631,11 +660,11 @@ class RookieWebDashboard:
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
           <div>
             <a class="muted" href="/">← Back Home</a>
-            <h2 style="margin:6px 0 0;">🏆 {_esc(guild_name)} — Public Leaderboards</h2>
+            <h2 style="margin:6px 0 0;">🏆 {safe_guild_name} — Public Leaderboards</h2>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             {streak_badge}
-            <a class="btn btn-primary" href="/dashboard/{_esc(gid_str)}">⚙️ Manage Server</a>
+            <a class="btn btn-primary" href="/dashboard/{gid:d}">⚙️ Manage Server</a>
           </div>
         </div>
         <div class="grid">
@@ -645,10 +674,7 @@ class RookieWebDashboard:
           <div class="card"><h3>📨 Top 10 Server Inviters</h3>{inv_html}</div>
         </div>
         """
-        return web.Response(
-            text=_page_shell(f"{guild_name} Leaderboards", body, session=session, client_id=cfg["client_id"]),
-            content_type="text/html",
-        )
+        return _html_response(f"{raw_name} Leaderboards", body, session=session, client_id=cfg["client_id"])
 
     async def login(self, request: web.Request) -> web.Response:
         cfg = _get_config()
@@ -660,7 +686,7 @@ class RookieWebDashboard:
             </div>
             <p><a class="btn btn-secondary" href="/">Back Home</a></p>
             """
-            return web.Response(text=_page_shell("Setup Required", body, client_id=cfg["client_id"]), content_type="text/html", status=503)
+            return _html_response("Setup Required", body, client_id=cfg["client_id"], status=503)
 
         state = secrets.token_urlsafe(24)
         params = urlencode(
@@ -762,21 +788,23 @@ class RookieWebDashboard:
         guilds: List[Dict[str, Any]] = session.get("guilds", [])
         cards = []
         for g in guilds:
-            gid = g["id"]
-            gname = _esc(g["name"])
+            gid_num = _parse_guild_id(str(g.get("id", "")))
+            if gid_num is None:
+                continue
+            gname = _esc(g.get("name", "Server"))
             icon_hash = g.get("icon")
             if icon_hash:
-                icon_html = f'<div class="guild-icon"><img src="https://cdn.discordapp.com/icons/{_esc(gid)}/{_esc(icon_hash)}.png?size=128" alt="" /></div>'
+                icon_html = f'<div class="guild-icon"><img src="https://cdn.discordapp.com/icons/{gid_num:d}/{_esc(icon_hash)}.png?size=128" alt="" /></div>'
             else:
-                initials = _esc("".join(w[0].upper() for w in str(g["name"]).split()[:2]) or "RB")
+                initials = _esc("".join(w[0].upper() for w in str(g.get("name", "")).split()[:2]) or "RB")
                 icon_html = f'<div class="guild-icon">{initials}</div>'
 
-            bot_guild = await self._discord_bot_get(f"/guilds/{gid}", cfg)
+            bot_guild = await self._discord_bot_get(f"/guilds/{gid_num:d}", cfg)
             if bot_guild:
-                action = f'<a class="btn btn-primary" href="/dashboard/{gid}">⚙️ Manage Server</a>'
+                action = f'<a class="btn btn-primary" href="/dashboard/{gid_num:d}">⚙️ Manage Server</a>'
                 badge = '<span class="pill pill-green">Bot Active</span>'
             else:
-                inv = _esc(_invite_url(cfg["client_id"], guild_id=gid))
+                inv = _esc(_invite_url(cfg["client_id"], guild_id=str(gid_num)))
                 action = f'<a class="btn btn-secondary" href="{inv}" target="_blank" rel="noopener">➕ Add RookieBot</a>'
                 badge = '<span class="pill pill-muted">Not Installed</span>'
 
@@ -787,7 +815,7 @@ class RookieWebDashboard:
                     <div class="guild-head">{icon_html}<h3>{gname}</h3></div>
                     {badge}
                   </div>
-                  <p class="muted" style="margin-bottom:14px;">ID: <code>{_esc(gid)}</code></p>
+                  <p class="muted" style="margin-bottom:14px;">ID: <code>{gid_num:d}</code></p>
                   {action}
                 </div>
                 """
@@ -799,10 +827,7 @@ class RookieWebDashboard:
         <p class="muted" style="margin-bottom:22px;">Showing servers where you hold <strong>Manage Server</strong> or <strong>Administrator</strong> permission.</p>
         <div class="grid">{grid_html}</div>
         """
-        return web.Response(
-            text=_page_shell("Dashboard", body, session=session, client_id=cfg["client_id"]),
-            content_type="text/html",
-        )
+        return _html_response("Dashboard", body, session=session, client_id=cfg["client_id"])
 
     def _find_authorized_guild(self, session: Dict[str, Any], guild_id_str: str) -> Optional[Dict[str, Any]]:
         for g in session.get("guilds", []):
@@ -816,14 +841,13 @@ class RookieWebDashboard:
         if not session:
             raise web.HTTPFound("/login")
 
-        gid_str = request.match_info["guild_id"]
-        if not gid_str.isdigit():
+        gid = _parse_guild_id(request.match_info["guild_id"])
+        if gid is None:
             return web.Response(text="Invalid server ID.", status=400)
-        guild_meta = self._find_authorized_guild(session, gid_str)
+        guild_meta = self._find_authorized_guild(session, str(gid))
         if not guild_meta:
             return web.Response(text="Forbidden: you do not manage this server.", status=403)
 
-        gid = int(gid_str)
         gs = await database.get_guild_settings(gid)
         counting = await database.get_counting_settings(gid)
         starboard = await database.get_starboard_settings(gid)
@@ -834,7 +858,7 @@ class RookieWebDashboard:
         top_xp = await database.get_top_leaderboard(gid, limit=5)
         top_eco = await database.get_top_balances(gid, limit=5)
 
-        channels_raw = await self._discord_bot_get(f"/guilds/{gid}/channels", cfg) or []
+        channels_raw = await self._discord_bot_get(f"/guilds/{gid:d}/channels", cfg) or []
         text_channels = sorted(
             [c for c in channels_raw if c.get("type") in (0, 5)],
             key=lambda c: c.get("position", 0),
@@ -850,12 +874,13 @@ class RookieWebDashboard:
                     found = True
                 opts.append(f'<option value="{_esc(cid)}"{sel}>#{_esc(ch.get("name", cid))}</option>')
             if selected_id and not found:
-                opts.append(f'<option value="{selected_id}" selected>Channel #{selected_id}</option>')
+                opts.append(f'<option value="{int(selected_id)}" selected>Channel #{int(selected_id)}</option>')
             return "\n".join(opts)
 
         saved_banner = '<div class="alert">✅ Settings saved to RookieBot SQLite database! Changes take effect immediately.</div>' if request.query.get("saved") == "1" else ""
-        error_msg = request.query.get("err", "")
-        err_banner = f'<div class="alert alert-warn">⚠️ {_esc(error_msg)}</div>' if error_msg else ""
+        err_key = request.query.get("err", "")
+        err_text = _DASHBOARD_ERRORS.get(err_key, "")
+        err_banner = f'<div class="alert alert-warn">⚠️ {html.escape(err_text, quote=True)}</div>' if err_text else ""
         prem_pill = '<span class="pill pill-gold">⭐ Premium Active</span>' if gs.get("is_premium") else '<span class="pill pill-muted">🆓 Free Tier</span>'
 
         def _chk(key: str) -> str:
@@ -863,7 +888,7 @@ class RookieWebDashboard:
 
         csrf = _esc(session.get("csrf", ""))
         words_html = "".join(
-            f'<form method="post" action="/dashboard/{_esc(gid_str)}/words" style="display:inline;">'
+            f'<form method="post" action="/dashboard/{gid:d}/words" style="display:inline;">'
             f'<input type="hidden" name="csrf" value="{csrf}" />'
             f'<input type="hidden" name="action" value="remove" />'
             f'<input type="hidden" name="word" value="{_esc(w)}" />'
@@ -873,31 +898,31 @@ class RookieWebDashboard:
 
         sched_rows = "".join(
             f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
-            f'<div><strong>#{s["id"]} {_esc(s["title"][:40])}</strong> '
+            f'<div><strong>#{int(s["id"])} {_esc(s["title"][:40])}</strong> '
             f'<span class="muted">(Every {format_interval_human(int(s["interval_seconds"]))} • {"🟢 Active" if s["is_enabled"] else "⏸️ Paused"})</span><br />'
             f'<span class="muted">{_esc(s["message"][:90])}</span></div>'
             f'<div style="display:flex;gap:8px;">'
-            f'<form method="post" action="/dashboard/{_esc(gid_str)}/schedules">'
+            f'<form method="post" action="/dashboard/{gid:d}/schedules">'
             f'<input type="hidden" name="csrf" value="{csrf}" />'
             f'<input type="hidden" name="action" value="toggle" />'
-            f'<input type="hidden" name="schedule_id" value="{s["id"]}" />'
+            f'<input type="hidden" name="schedule_id" value="{int(s["id"])}" />'
             f'<input type="hidden" name="enabled" value="{"0" if s["is_enabled"] else "1"}" />'
             f'<button type="submit" class="btn btn-secondary">{"Pause" if s["is_enabled"] else "Resume"}</button></form>'
-            f'<form method="post" action="/dashboard/{_esc(gid_str)}/schedules">'
+            f'<form method="post" action="/dashboard/{gid:d}/schedules">'
             f'<input type="hidden" name="csrf" value="{csrf}" />'
             f'<input type="hidden" name="action" value="delete" />'
-            f'<input type="hidden" name="schedule_id" value="{s["id"]}" />'
+            f'<input type="hidden" name="schedule_id" value="{int(s["id"])}" />'
             f'<button type="submit" class="btn btn-danger">Delete</button></form></div></div>'
             for s in schedules
         ) or '<p class="muted">No recurring announcements scheduled yet.</p>'
 
         xp_rows = "".join(
-            f'<div class="toggle-row"><span>#{i + 1} User <code>{r["user_id"]}</code></span><strong>Lv {r["level"]} ({r["xp"]} XP)</strong></div>'
+            f'<div class="toggle-row"><span>#{i + 1} User <code>{int(r["user_id"])}</code></span><strong>Lv {int(r["level"])} ({int(r["xp"])} XP)</strong></div>'
             for i, r in enumerate(top_xp)
         ) or '<p class="muted">No XP recorded yet.</p>'
 
         eco_rows = "".join(
-            f'<div class="toggle-row"><span>#{i + 1} User <code>{r["user_id"]}</code></span><strong>🪙 {r["balance"]}</strong></div>'
+            f'<div class="toggle-row"><span>#{i + 1} User <code>{int(r["user_id"])}</code></span><strong>🪙 {int(r["balance"])}</strong></div>'
             for i, r in enumerate(top_eco)
         ) or '<p class="muted">No economy balances recorded yet.</p>'
 
@@ -906,35 +931,36 @@ class RookieWebDashboard:
             f'<div><code>{_esc(ar["trigger_phrase"])}</code> '
             f'<span class="muted">({"Exact" if ar.get("is_exact") else "Contains"})</span><br />'
             f'<span class="muted">{_esc(ar["response_text"][:90])}</span></div>'
-            f'<form method="post" action="/dashboard/{_esc(gid_str)}/autoresponders">'
+            f'<form method="post" action="/dashboard/{gid:d}/autoresponders">'
             f'<input type="hidden" name="csrf" value="{csrf}" />'
             f'<input type="hidden" name="action" value="delete" />'
-            f'<input type="hidden" name="responder_id" value="{ar["id"]}" />'
+            f'<input type="hidden" name="responder_id" value="{int(ar["id"])}" />'
             f'<button type="submit" class="btn btn-danger">Delete</button></form></div>'
             for ar in autoresponders
         ) or '<p class="muted">No auto-responders added yet.</p>'
 
+        safe_gname = html.escape(str(guild_meta.get("name", "Server")), quote=True)
         body = f"""
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
           <div>
             <a class="muted" href="/dashboard">← All Servers</a>
-            <h2 style="margin:6px 0 0;">⚙️ {_esc(guild_meta['name'])}</h2>
+            <h2 style="margin:6px 0 0;">⚙️ {safe_gname}</h2>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <a class="btn btn-secondary" href="/leaderboard/{_esc(gid_str)}">🏆 Public Leaderboard</a>
+            <a class="btn btn-secondary" href="/leaderboard/{gid:d}">🏆 Public Leaderboard</a>
             {prem_pill}
           </div>
         </div>
         {saved_banner}{err_banner}
 
         <div class="grid">
-          <div class="card"><h3>🔢 Counting Streak</h3><p>{counting['current_count'] if counting else 'Disabled'} (High: {counting['high_score'] if counting else 0})</p></div>
+          <div class="card"><h3>🔢 Counting Streak</h3><p>{int(counting['current_count']) if counting else 'Disabled'} (High: {int(counting['high_score']) if counting else 0})</p></div>
           <div class="card"><h3>🤬 Blacklisted Words</h3><p>{len(bad_words)} custom filter words</p></div>
           <div class="card"><h3>🎭 Reaction Roles</h3><p>{len(reaction_roles)} emoji role bindings</p></div>
           <div class="card"><h3>🗓️ Schedules</h3><p>{len(schedules)} recurring announcements</p></div>
         </div>
 
-        <form method="post" action="/dashboard/{_esc(gid_str)}" class="card" style="margin-bottom:20px;">
+        <form method="post" action="/dashboard/{gid:d}" class="card" style="margin-bottom:20px;">
           <input type="hidden" name="csrf" value="{csrf}" />
           <h3>🛡️ AutoMod Protection Shields</h3>
           <div class="toggle-row"><span>🔗 Anti-Invite Links</span><input type="checkbox" name="anti_invite" value="1"{_chk('anti_invite')} /></div>
@@ -971,7 +997,7 @@ class RookieWebDashboard:
         <div class="grid">
           <div class="card">
             <h3>🤬 Custom Word Blacklist</h3>
-            <form method="post" action="/dashboard/{_esc(gid_str)}/words" style="display:flex;gap:8px;align-items:flex-start;">
+            <form method="post" action="/dashboard/{gid:d}/words" style="display:flex;gap:8px;align-items:flex-start;">
               <input type="hidden" name="csrf" value="{csrf}" />
               <input type="hidden" name="action" value="add" />
               <input type="text" name="word" placeholder="Add blocked word or phrase..." maxlength="60" required style="margin-bottom:0;" />
@@ -982,7 +1008,7 @@ class RookieWebDashboard:
 
           <div class="card">
             <h3>🔢 Counting Minigame Setup</h3>
-            <form method="post" action="/dashboard/{_esc(gid_str)}/counting">
+            <form method="post" action="/dashboard/{gid:d}/counting">
               <input type="hidden" name="csrf" value="{csrf}" />
               <input type="hidden" name="action" value="set" />
               <label for="counting_channel_id">Counting Channel</label>
@@ -992,14 +1018,14 @@ class RookieWebDashboard:
                 <button type="submit" class="btn btn-primary">Save Counting</button>
               </div>
             </form>
-            {f'<form method="post" action="/dashboard/{_esc(gid_str)}/counting" style="margin-top:10px;"><input type="hidden" name="csrf" value="{csrf}" /><input type="hidden" name="action" value="disable" /><button type="submit" class="btn btn-danger">Disable Counting</button></form>' if counting else ''}
+            {f'<form method="post" action="/dashboard/{gid:d}/counting" style="margin-top:10px;"><input type="hidden" name="csrf" value="{csrf}" /><input type="hidden" name="action" value="disable" /><button type="submit" class="btn btn-danger">Disable Counting</button></form>' if counting else ''}
           </div>
         </div>
 
         <div class="card" style="margin-bottom:20px;">
           <h3>🗓️ Recurring Scheduled Announcements</h3>
           {sched_rows}
-          <form method="post" action="/dashboard/{_esc(gid_str)}/schedules" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
+          <form method="post" action="/dashboard/{gid:d}/schedules" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
             <input type="hidden" name="csrf" value="{csrf}" />
             <input type="hidden" name="action" value="add" />
             <label for="sched_channel_id">Target Channel</label>
@@ -1017,22 +1043,22 @@ class RookieWebDashboard:
         <div class="grid">
           <div class="card">
             <h3>⭐ Starboard Showcase</h3>
-            <form method="post" action="/dashboard/{_esc(gid_str)}/starboard">
+            <form method="post" action="/dashboard/{gid:d}/starboard">
               <input type="hidden" name="csrf" value="{csrf}" />
               <input type="hidden" name="action" value="set" />
               <label for="starboard_channel_id">Starboard Channel</label>
               <select id="starboard_channel_id" name="channel_id">{_channel_options(starboard.get('channel_id') if starboard else None)}</select>
               <label for="starboard_threshold">Required ⭐ Stars (1–25)</label>
-              <input id="starboard_threshold" type="number" name="threshold" min="1" max="25" value="{starboard.get('threshold', 3) if starboard else 3}" required />
+              <input id="starboard_threshold" type="number" name="threshold" min="1" max="25" value="{int(starboard.get('threshold', 3)) if starboard else 3}" required />
               <button type="submit" class="btn btn-primary">Save Starboard</button>
             </form>
-            {f'<form method="post" action="/dashboard/{_esc(gid_str)}/starboard" style="margin-top:10px;"><input type="hidden" name="csrf" value="{csrf}" /><input type="hidden" name="action" value="disable" /><button type="submit" class="btn btn-danger">Disable Starboard</button></form>' if (starboard and starboard.get('is_enabled', 1)) else ''}
+            {f'<form method="post" action="/dashboard/{gid:d}/starboard" style="margin-top:10px;"><input type="hidden" name="csrf" value="{csrf}" /><input type="hidden" name="action" value="disable" /><button type="submit" class="btn btn-danger">Disable Starboard</button></form>' if (starboard and starboard.get('is_enabled', 1)) else ''}
           </div>
 
           <div class="card">
             <h3>🤖 Keyword Auto-Responders</h3>
             {ar_rows}
-            <form method="post" action="/dashboard/{_esc(gid_str)}/autoresponders" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+            <form method="post" action="/dashboard/{gid:d}/autoresponders" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
               <input type="hidden" name="csrf" value="{csrf}" />
               <input type="hidden" name="action" value="add" />
               <label for="ar_trigger">Trigger Phrase</label>
@@ -1050,26 +1076,23 @@ class RookieWebDashboard:
           <div class="card"><h3>🪙 Top 5 Richest Wallets</h3>{eco_rows}</div>
         </div>
         """
-        return web.Response(
-            text=_page_shell(guild_meta["name"], body, session=session, client_id=cfg["client_id"]),
-            content_type="text/html",
-        )
+        return _html_response(guild_meta.get("name", "Server"), body, session=session, client_id=cfg["client_id"])
 
     async def _authorize_guild_post(self, request: web.Request, cfg: Dict[str, str]):
         session = self._get_session(request, cfg)
         if not session:
             raise web.HTTPFound("/login")
 
-        gid_str = request.match_info["guild_id"]
-        if not gid_str.isdigit():
+        gid = _parse_guild_id(request.match_info["guild_id"])
+        if gid is None:
             raise web.HTTPBadRequest(text="Invalid server ID.")
-        if not self._find_authorized_guild(session, gid_str):
+        if not self._find_authorized_guild(session, str(gid)):
             raise web.HTTPForbidden(text="Forbidden: you do not manage this server.")
 
         form = await request.post()
         if not hmac.compare_digest(str(form.get("csrf", "")), str(session.get("csrf", ""))):
             raise web.HTTPForbidden(text="Invalid CSRF token.")
-        return session, int(gid_str), form
+        return session, gid, form
 
     async def dashboard_guild_post(self, request: web.Request) -> web.Response:
         cfg = _get_config()
@@ -1102,7 +1125,7 @@ class RookieWebDashboard:
         if action == "add" and word:
             existing = await database.get_bad_words(gid)
             if len(existing) >= 100:
-                raise web.HTTPFound(f"/dashboard/{gid}?err=Blacklist+limit+reached+(100+max).")
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=blacklist_limit")
             await database.add_bad_word(gid, word, 0)
         elif action == "remove" and word:
             await database.remove_bad_word(gid, word)
@@ -1117,7 +1140,7 @@ class RookieWebDashboard:
         else:
             raw_ch = str(form.get("channel_id", "")).strip()
             if not raw_ch.isdigit():
-                raise web.HTTPFound(f"/dashboard/{gid}?err=Please+select+a+valid+Counting+channel.")
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_counting_channel")
             await database.set_counting_channel(gid, int(raw_ch), allow_math=form.get("allow_math") == "1")
         raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
 
@@ -1130,7 +1153,7 @@ class RookieWebDashboard:
         else:
             raw_ch = str(form.get("channel_id", "")).strip()
             if not raw_ch.isdigit():
-                raise web.HTTPFound(f"/dashboard/{gid}?err=Please+select+a+valid+Starboard+channel.")
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_starboard_channel")
             try:
                 threshold = max(1, min(25, int(str(form.get("threshold", "3")).strip())))
             except ValueError:
@@ -1147,10 +1170,10 @@ class RookieWebDashboard:
             response_text = str(form.get("response", "")).strip()[:500]
             is_exact = 1 if form.get("is_exact") == "1" else 0
             if not trigger or not response_text:
-                raise web.HTTPFound(f"/dashboard/{gid}?err=Trigger+and+response+cannot+be+empty.")
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=empty_autoresponder")
             existing = await database.get_autoresponders(gid)
             if len(existing) >= 50:
-                raise web.HTTPFound(f"/dashboard/{gid}?err=Auto-responder+limit+reached+(50+max).")
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=autoresponder_limit")
             await database.add_autoresponder(gid, trigger, response_text, is_exact=is_exact)
         elif action == "delete":
             rid = str(form.get("responder_id", "")).strip()
@@ -1168,9 +1191,9 @@ class RookieWebDashboard:
             msg = str(form.get("message", "")).strip()[:1800]
             title = (str(form.get("title", "")).strip() or "📢 Scheduled Announcement")[:180]
             if not raw_ch.isdigit():
-                raise web.HTTPFound(f"/dashboard/{gid}?err=Please+pick+a+target+channel+for+the+schedule.")
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=missing_schedule_channel")
             if interval_sec < 60 or interval_sec > 86400 * 30 or not msg:
-                raise web.HTTPFound(f"/dashboard/{gid}?err=Interval+must+be+between+1m+and+30d+and+message+cannot+be+empty.")
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_schedule")
             uid = int(session["user"]["id"]) if str(session.get("user", {}).get("id", "")).isdigit() else 0
             await database.add_scheduled_message(
                 guild_id=gid,

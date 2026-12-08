@@ -1175,9 +1175,17 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(discord_resp.headers.get("Location"), "https://discord.gg/BTsTUhSspt")
 
             client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
-            guild_resp = await client.get("/dashboard/445566")
+            guild_resp = await client.get("/dashboard/445566?err=%3Cscript%3Ealert(1)%3C/script%3E")
             self.assertEqual(guild_resp.status, 200)
-            self.assertIn("Test Guild", await guild_resp.text())
+            self.assertEqual(guild_resp.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(guild_resp.headers.get("X-Frame-Options"), "DENY")
+            guild_html = await guild_resp.text()
+            self.assertIn("Test Guild", guild_html)
+            self.assertNotIn("<script>alert(1)</script>", guild_html)
+
+            err_resp = await client.get("/dashboard/445566?err=blacklist_limit")
+            self.assertEqual(err_resp.status, 200)
+            self.assertIn("Blacklist limit reached (100 max).", await err_resp.text())
 
             post_resp = await client.post(
                 "/dashboard/445566",
