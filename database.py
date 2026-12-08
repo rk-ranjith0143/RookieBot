@@ -16,13 +16,14 @@ def _get_connection():
     """Open an isolated SQLite connection with busy timeout and guaranteed cleanup."""
     os.makedirs(DB_DIR, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=20.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=10000;")
     try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=10000;")
         yield conn
         conn.commit()
     except Exception:
-        conn.rollback()
+        if conn.in_transaction:
+            conn.rollback()
         raise
     finally:
         conn.close()
@@ -715,21 +716,25 @@ def _cumulative_xp(level: int, xp: int) -> int:
     return prior + rem
 
 
-def _set_user_xp_sync(guild_id: int, user_id: int, total_xp: int) -> Tuple[int, int]:
+def _upsert_user_xp_conn(conn: sqlite3.Connection, guild_id: int, user_id: int, total_xp: int) -> Tuple[int, int]:
     level, xp = _normalize_xp_to_level(total_xp)
     now = time.time()
+    conn.execute(
+        """
+        INSERT INTO user_levels (guild_id, user_id, xp, level, last_xp_time)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(guild_id, user_id) DO UPDATE SET
+            xp = excluded.xp,
+            level = excluded.level
+        """,
+        (guild_id, user_id, xp, level, now),
+    )
+    return level, xp
+
+
+def _set_user_xp_sync(guild_id: int, user_id: int, total_xp: int) -> Tuple[int, int]:
     with _get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO user_levels (guild_id, user_id, xp, level, last_xp_time)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(guild_id, user_id) DO UPDATE SET
-                xp = excluded.xp,
-                level = excluded.level,
-                last_xp_time = excluded.last_xp_time
-            """,
-            (guild_id, user_id, xp, level, now),
-        )
+        level, xp = _upsert_user_xp_conn(conn, guild_id, user_id, total_xp)
         conn.commit()
     return level, xp
 
@@ -740,6 +745,7 @@ async def set_user_xp(guild_id: int, user_id: int, total_xp: int) -> Tuple[int, 
 
 def _adjust_user_xp_sync(guild_id: int, user_id: int, delta: int) -> Tuple[int, int]:
     with _get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         cursor = conn.cursor()
         cursor.execute(
             "SELECT xp, level FROM user_levels WHERE guild_id = ? AND user_id = ?",
@@ -747,7 +753,9 @@ def _adjust_user_xp_sync(guild_id: int, user_id: int, delta: int) -> Tuple[int, 
         )
         row = cursor.fetchone()
         current_total = _cumulative_xp(row["level"], row["xp"]) if row else 0
-    return _set_user_xp_sync(guild_id, user_id, max(0, current_total + int(delta)))
+        level, xp = _upsert_user_xp_conn(conn, guild_id, user_id, max(0, current_total + int(delta)))
+        conn.commit()
+        return level, xp
 
 
 async def adjust_user_xp(guild_id: int, user_id: int, delta: int) -> Tuple[int, int]:

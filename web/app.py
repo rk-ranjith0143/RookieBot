@@ -428,7 +428,7 @@ class RookieWebDashboard:
                 "online": is_online,
                 "guilds": int(telemetry.get("guild_count") or 0),
                 "users": int(telemetry.get("user_count") or 0),
-                "commands": int(telemetry.get("command_count") or 85),
+                "commands": int(telemetry.get("command_count") or 86),
                 "uptime_seconds": uptime_sec,
             }
         )
@@ -1109,7 +1109,7 @@ class RookieWebDashboard:
             "ticket_transcript_channel_id",
         ):
             raw_val = str(form.get(ch_key, "")).strip()
-            await database.update_guild_setting(gid, ch_key, int(raw_val) if raw_val.isdigit() else None)
+            await database.update_guild_setting(gid, ch_key, _parse_guild_id(raw_val))
 
         for msg_key in ("welcome_message", "leave_message"):
             raw_msg = str(form.get(msg_key, "")).strip()[:500]
@@ -1138,10 +1138,10 @@ class RookieWebDashboard:
         if action == "disable":
             await database.disable_counting_channel(gid)
         else:
-            raw_ch = str(form.get("channel_id", "")).strip()
-            if not raw_ch.isdigit():
+            ch_id = _parse_guild_id(str(form.get("channel_id", "")).strip())
+            if ch_id is None:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_counting_channel")
-            await database.set_counting_channel(gid, int(raw_ch), allow_math=form.get("allow_math") == "1")
+            await database.set_counting_channel(gid, ch_id, allow_math=form.get("allow_math") == "1")
         raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
 
     async def dashboard_starboard_post(self, request: web.Request) -> web.Response:
@@ -1151,14 +1151,14 @@ class RookieWebDashboard:
         if action == "disable":
             await database.disable_starboard(gid)
         else:
-            raw_ch = str(form.get("channel_id", "")).strip()
-            if not raw_ch.isdigit():
+            ch_id = _parse_guild_id(str(form.get("channel_id", "")).strip())
+            if ch_id is None:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_starboard_channel")
             try:
                 threshold = max(1, min(25, int(str(form.get("threshold", "3")).strip())))
             except ValueError:
                 threshold = 3
-            await database.set_starboard_settings(gid, int(raw_ch), threshold=threshold, is_enabled=1)
+            await database.set_starboard_settings(gid, ch_id, threshold=threshold, is_enabled=1)
         raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
 
     async def dashboard_autoresponders_post(self, request: web.Request) -> web.Response:
@@ -1176,9 +1176,9 @@ class RookieWebDashboard:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=autoresponder_limit")
             await database.add_autoresponder(gid, trigger, response_text, is_exact=is_exact)
         elif action == "delete":
-            rid = str(form.get("responder_id", "")).strip()
-            if rid.isdigit():
-                await database.delete_autoresponder(gid, int(rid))
+            rid = _parse_guild_id(str(form.get("responder_id", "")).strip())
+            if rid is not None:
+                await database.delete_autoresponder(gid, rid)
         raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
 
     async def dashboard_schedules_post(self, request: web.Request) -> web.Response:
@@ -1186,18 +1186,18 @@ class RookieWebDashboard:
         session, gid, form = await self._authorize_guild_post(request, cfg)
         action = str(form.get("action", "")).strip()
         if action == "add":
-            raw_ch = str(form.get("channel_id", "")).strip()
+            ch_id = _parse_guild_id(str(form.get("channel_id", "")).strip())
             interval_sec = parse_time_string(str(form.get("interval", "")))
             msg = str(form.get("message", "")).strip()[:1800]
             title = (str(form.get("title", "")).strip() or "📢 Scheduled Announcement")[:180]
-            if not raw_ch.isdigit():
+            if ch_id is None:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=missing_schedule_channel")
             if interval_sec < 60 or interval_sec > 86400 * 30 or not msg:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_schedule")
-            uid = int(session["user"]["id"]) if str(session.get("user", {}).get("id", "")).isdigit() else 0
+            uid = _parse_guild_id(str(session.get("user", {}).get("id", ""))) or 0
             await database.add_scheduled_message(
                 guild_id=gid,
-                channel_id=int(raw_ch),
+                channel_id=ch_id,
                 author_id=uid,
                 title=title,
                 message=msg,
@@ -1205,13 +1205,13 @@ class RookieWebDashboard:
                 next_run_at=time.time() + interval_sec,
             )
         elif action == "toggle":
-            sid = str(form.get("schedule_id", "")).strip()
-            if sid.isdigit():
-                await database.toggle_scheduled_message(gid, int(sid), form.get("enabled") == "1")
+            sid = _parse_guild_id(str(form.get("schedule_id", "")).strip())
+            if sid is not None:
+                await database.toggle_scheduled_message(gid, sid, form.get("enabled") == "1")
         elif action == "delete":
-            sid = str(form.get("schedule_id", "")).strip()
-            if sid.isdigit():
-                await database.delete_scheduled_message(gid, int(sid))
+            sid = _parse_guild_id(str(form.get("schedule_id", "")).strip())
+            if sid is not None:
+                await database.delete_scheduled_message(gid, sid)
         raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
 
 

@@ -95,12 +95,8 @@ class Events(commands.Cog):
         await self._sync_telemetry()
         if not self.telemetry_loop.is_running():
             self.telemetry_loop.start()
-        if os.getenv("TOPGG_TOKEN", "").strip():
-            status = await self._post_topgg_stats()
-            if status and 200 <= status < 300:
-                print(f"Top.gg stats synced ({len(self.bot.guilds)} server(s)).")
-            if not self.topgg_sync_loop.is_running():
-                self.topgg_sync_loop.start()
+        if os.getenv("TOPGG_TOKEN", "").strip() and not self.topgg_sync_loop.is_running():
+            self.topgg_sync_loop.start()
         print(f"RookieBot is ready across {len(self.bot.guilds)} server(s)!")
 
     @commands.Cog.listener()
@@ -227,12 +223,13 @@ class Events(commands.Cog):
             await interaction.response.send_message("🛑 Leave notices have been **disabled**.", ephemeral=True)
 
     def _build_welcome_message(self, member: discord.Member, guild: discord.Guild, custom_tpl: Optional[str]):
+        member_count = guild.member_count if guild.member_count is not None else len(guild.members)
         if custom_tpl:
             rendered = (
                 custom_tpl.replace("{user}", member.mention)
                 .replace("{username}", member.name)
                 .replace("{server}", guild.name)
-                .replace("{count}", str(guild.member_count))
+                .replace("{count}", str(member_count))
             )
             return rendered, None
 
@@ -253,24 +250,25 @@ class Events(commands.Cog):
         )
         embed.add_field(
             name="Member Count",
-            value=f"#{guild.member_count}",
+            value=f"#{member_count}",
             inline=True,
         )
         embed.set_footer(text=f"User ID: {member.id}")
         return f"Welcome {member.mention}!", embed
 
     def _build_leave_message(self, member: discord.Member, guild: discord.Guild, custom_tpl: Optional[str]):
+        member_count = guild.member_count if guild.member_count is not None else len(guild.members)
         if custom_tpl:
             rendered = (
                 custom_tpl.replace("{username}", member.name)
                 .replace("{server}", guild.name)
-                .replace("{count}", str(guild.member_count))
+                .replace("{count}", str(member_count))
             )
             return rendered, None
 
         embed = discord.Embed(
             title="👋 Goodbye!",
-            description=f"**{member}** has left the server. We now have **{guild.member_count}** members.",
+            description=f"**{member}** has left the server. We now have **{member_count}** members.",
             color=discord.Color.dark_grey(),
             timestamp=discord.utils.utcnow(),
         )
@@ -316,7 +314,7 @@ class Events(commands.Cog):
             return
 
         target_channel = guild.get_channel(custom_cid)
-        if not target_channel or not target_channel.permissions_for(guild.me).send_messages:
+        if not target_channel or not guild.me or not target_channel.permissions_for(guild.me).send_messages:
             return
 
         content, embed = self._build_welcome_message(member, guild, settings.get("welcome_message"))
@@ -336,7 +334,7 @@ class Events(commands.Cog):
             return
 
         target_channel = guild.get_channel(leave_cid)
-        if not target_channel or not target_channel.permissions_for(guild.me).send_messages:
+        if not target_channel or not guild.me or not target_channel.permissions_for(guild.me).send_messages:
             return
 
         content, embed = self._build_leave_message(member, guild, settings.get("leave_message"))

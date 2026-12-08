@@ -1200,6 +1200,31 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(post_resp.status, 302)
 
+            unicode_post = await client.post(
+                "/dashboard/445566",
+                data={
+                    "csrf": "csrf_tok_123",
+                    "anti_spam": "1",
+                    "mod_log_channel_id": "²",
+                    "welcome_message": "Welcome aboard!",
+                },
+                allow_redirects=False,
+            )
+            self.assertEqual(unicode_post.status, 302)
+            self.assertIsNone((await database.get_guild_settings(445566))["mod_log_channel_id"])
+
+            # Restore valid mod_log_channel_id for downstream assertions
+            await client.post(
+                "/dashboard/445566",
+                data={
+                    "csrf": "csrf_tok_123",
+                    "anti_spam": "1",
+                    "mod_log_channel_id": "990011",
+                    "welcome_message": "Welcome aboard!",
+                },
+                allow_redirects=False,
+            )
+
             # Blacklisted word add & remove via web form
             w_add = await client.post(
                 "/dashboard/445566/words",
@@ -1589,16 +1614,30 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         lvl = self.bot.get_cog("Leveling")
         await lvl.leaderboard.callback(lvl, interaction)
         await lvl.rank.callback(lvl, interaction, member=None)
+        user.add_roles = AsyncMock()
+        user.remove_roles = AsyncMock()
+        user.roles = [mock_role]
         await lvl.levelrole_add.callback(lvl, interaction, level=5, role=mock_role)
         await lvl.levelrole_list.callback(lvl, interaction)
         await lvl.xp_give.callback(lvl, interaction, member=user, amount=200)
         await lvl.xp_set.callback(lvl, interaction, member=user, total_xp=500)
         await lvl.xp_reset.callback(lvl, interaction, member=user)
+        user.remove_roles.assert_called()
+        user.roles = []
         await lvl.levelrole_remove.callback(lvl, interaction, level=5)
 
         events_cog = self.bot.get_cog("Events")
         await events_cog.testwelcome.callback(events_cog, interaction, kind="welcome")
         await events_cog.testwelcome.callback(events_cog, interaction, kind="leave")
+
+        # Verify Events welcome/leave listeners guard None guild.me & None member_count
+        orig_me, orig_cnt = guild.me, guild.member_count
+        guild.me, guild.member_count = None, None
+        await database.update_guild_setting(guild.id, "welcome_channel_id", channel.id)
+        await database.update_guild_setting(guild.id, "leave_channel_id", channel.id)
+        await events_cog.on_member_join(user)
+        await events_cog.on_member_remove(user)
+        guild.me, guild.member_count = orig_me, orig_cnt
 
         # Voice Activity XP check (requires >=2 active non-deafened humans)
         guild.afk_channel = None
@@ -1771,6 +1810,20 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             await close_view_inst.close_ticket.callback(ticket_interaction)
         ticket_ch.delete.assert_called_once()
         self.assertTrue(channel.send.called)
+
+        # Verify NotFound on delete is ignored & concurrent close lock prevents double close
+        from cogs.tickets import _CLOSING_CHANNELS, _archive_and_close_ticket
+        _CLOSING_CHANNELS.add(ticket_ch.id)
+        try:
+            self.assertFalse(await _archive_and_close_ticket(ticket_ch, user, guild))
+        finally:
+            _CLOSING_CHANNELS.discard(ticket_ch.id)
+
+        ticket_ch.delete = AsyncMock(side_effect=discord.NotFound(MagicMock(status=404), "Unknown Channel"))
+        ticket_ch.send.reset_mock()
+        with patch("cogs.tickets.asyncio.sleep", new=AsyncMock()):
+            self.assertTrue(await _archive_and_close_ticket(ticket_ch, user, guild))
+        self.assertEqual(ticket_ch.send.await_count, 1)
 
         # -------------------------------------------------------------
         # AutoMod Cog Commands & Anti-Raid Join Guard

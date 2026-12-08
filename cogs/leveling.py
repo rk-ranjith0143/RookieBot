@@ -44,22 +44,36 @@ class Leveling(commands.Cog):
         if not self.voice_xp_loop.is_running():
             self.voice_xp_loop.start()
 
-    async def _sync_level_roles(self, guild: discord.Guild, member: discord.Member, level: int, exact_only: bool = False) -> List[discord.Role]:
-        """Grant eligible level milestone roles up to the given level."""
+    async def _sync_level_roles(
+        self,
+        guild: discord.Guild,
+        member: discord.Member,
+        level: int,
+        exact_only: bool = False,
+    ) -> tuple[List[discord.Role], List[discord.Role]]:
+        """Grant eligible milestone roles and revoke higher-level roles on demotion."""
         granted: List[discord.Role] = []
+        revoked: List[discord.Role] = []
         rewards = await get_level_roles(guild.id)
+        member_roles = getattr(member, "roles", [])
         for r in rewards:
-            match = (r["level"] == level) if exact_only else (r["level"] <= level)
-            if not match:
-                continue
             role = guild.get_role(r["role_id"])
-            if role and role not in getattr(member, "roles", []):
+            if not role:
+                continue
+            should_have = (r["level"] == level) if exact_only else (r["level"] <= level)
+            if should_have and role not in member_roles:
                 try:
                     await member.add_roles(role, reason=f"Level {level} milestone reached")
                     granted.append(role)
-                except discord.Forbidden:
+                except (discord.Forbidden, discord.HTTPException):
                     pass
-        return granted
+            elif not exact_only and r["level"] > level and role in member_roles:
+                try:
+                    await member.remove_roles(role, reason=f"Level adjusted to {level}")
+                    revoked.append(role)
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
+        return granted, revoked
 
     async def _grant_level_rewards_and_announce(
         self,
@@ -69,7 +83,7 @@ class Leveling(commands.Cog):
         channel: Optional[discord.abc.Messageable] = None,
     ):
         """Unlock level milestone roles and send a Level Up embed if a channel is writable."""
-        unlocked = await self._sync_level_roles(guild, member, new_level, exact_only=True)
+        unlocked, _ = await self._sync_level_roles(guild, member, new_level, exact_only=True)
         unlocked_roles_text = "".join(f"\n🎁 **Role Reward Unlocked:** {role.mention}!" for role in unlocked)
 
         target_ch = channel or guild.system_channel
@@ -327,9 +341,11 @@ class Leveling(commands.Cog):
             await interaction.response.send_message("❌ Specify a valid human member inside a server.", ephemeral=True)
             return
         new_level, rem_xp = await adjust_user_xp(interaction.guild.id, member.id, amount)
-        unlocked = await self._sync_level_roles(interaction.guild, member, new_level)
+        unlocked, removed_roles = await self._sync_level_roles(interaction.guild, member, new_level)
         sign = "+" if amount >= 0 else ""
-        role_note = f"\n🎁 **Roles Synced:** {', '.join(r.mention for r in unlocked)}" if unlocked else ""
+        role_note = f"\n🎁 **Roles Added:** {', '.join(r.mention for r in unlocked)}" if unlocked else ""
+        if removed_roles:
+            role_note += f"\n🔻 **Roles Removed:** {', '.join(r.mention for r in removed_roles)}"
         embed = discord.Embed(
             title="⚡ XP Updated",
             description=f"Adjusted {member.mention} by **{sign}{amount:,} XP**.\n**Current Progress:** Level **{new_level}** (`{rem_xp}/{new_level * 100}` XP){role_note}",
@@ -345,8 +361,10 @@ class Leveling(commands.Cog):
             await interaction.response.send_message("❌ Specify a valid human member inside a server.", ephemeral=True)
             return
         new_level, rem_xp = await set_user_xp(interaction.guild.id, member.id, total_xp)
-        unlocked = await self._sync_level_roles(interaction.guild, member, new_level)
-        role_note = f"\n🎁 **Roles Synced:** {', '.join(r.mention for r in unlocked)}" if unlocked else ""
+        unlocked, removed_roles = await self._sync_level_roles(interaction.guild, member, new_level)
+        role_note = f"\n🎁 **Roles Added:** {', '.join(r.mention for r in unlocked)}" if unlocked else ""
+        if removed_roles:
+            role_note += f"\n🔻 **Roles Removed:** {', '.join(r.mention for r in removed_roles)}"
         embed = discord.Embed(
             title="✏️ Member XP Set",
             description=f"Set {member.mention} to **{total_xp:,} total XP**.\n**New Standing:** Level **{new_level}** (`{rem_xp}/{new_level * 100}` XP){role_note}",
@@ -362,8 +380,10 @@ class Leveling(commands.Cog):
             await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
             return
         existed = await reset_user_xp(interaction.guild.id, member.id)
-        if existed:
-            await interaction.response.send_message(f"✅ Reset {member.mention}'s XP and level back to **Level 1 (`0 XP`)**.")
+        _, removed_roles = await self._sync_level_roles(interaction.guild, member, 0)
+        if existed or removed_roles:
+            role_note = f"\n🔻 **Roles Removed:** {', '.join(r.mention for r in removed_roles)}" if removed_roles else ""
+            await interaction.response.send_message(f"✅ Reset {member.mention}'s XP and level back to **Level 1 (`0 XP`)**.{role_note}")
         else:
             await interaction.response.send_message(f"ℹ️ {member.mention} had no recorded XP to reset.", ephemeral=True)
 

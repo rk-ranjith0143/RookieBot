@@ -56,70 +56,88 @@ async def _is_ticket_staff(member: discord.abc.User, guild_id: int) -> bool:
     return bool(support_role_id and any(r.id == support_role_id for r in member.roles))
 
 
+_CLOSING_CHANNELS: set[int] = set()
+
+
 async def _archive_and_close_ticket(
     channel: discord.TextChannel,
     closed_by: discord.abc.User,
     guild: Optional[discord.Guild],
-):
+) -> bool:
     """Announce closure, archive .txt transcript to staff/DM, then delete ticket channel."""
-    closing_embed = discord.Embed(
-        title="🔒 Ticket Closed",
-        description=(
-            f"Ticket closed by {closed_by.mention}.\n"
-            "Generating transcript and deleting channel in **5 seconds**..."
-        ),
-        color=discord.Color.red(),
-        timestamp=discord.utils.utcnow(),
-    )
-    await channel.send(embed=closing_embed)
-
-    if guild:
+    if channel.id in _CLOSING_CHANNELS:
+        return False
+    _CLOSING_CHANNELS.add(channel.id)
+    try:
+        closing_embed = discord.Embed(
+            title="🔒 Ticket Closed",
+            description=(
+                f"Ticket closed by {closed_by.mention}.\n"
+                "Generating transcript and deleting channel in **5 seconds**..."
+            ),
+            color=discord.Color.red(),
+            timestamp=discord.utils.utcnow(),
+        )
         try:
-            transcript_text = await generate_ticket_transcript(channel)
-            settings = await get_guild_settings(guild.id)
-            dest_channel_id = settings.get("ticket_transcript_channel_id") or settings.get("mod_log_channel_id")
-            owner_id = extract_ticket_owner_id(channel.topic)
-
-            transcript_embed = discord.Embed(
-                title="📜 Ticket Transcript",
-                description=f"Transcript saved for **#{channel.name}**.",
-                color=discord.Color.blurple(),
-                timestamp=discord.utils.utcnow(),
-            )
-            transcript_embed.add_field(name="Closed By", value=closed_by.mention, inline=True)
-            if owner_id:
-                transcript_embed.add_field(name="Ticket Owner", value=f"<@{owner_id}>", inline=True)
-            transcript_embed.set_footer(text=f"Ticket ID: #{channel.id}")
-
-            if dest_channel_id:
-                dest_channel = guild.get_channel(dest_channel_id)
-                if isinstance(dest_channel, discord.TextChannel):
-                    file_buf = io.BytesIO(transcript_text.encode("utf-8"))
-                    await dest_channel.send(
-                        embed=transcript_embed,
-                        file=discord.File(file_buf, filename=f"transcript-{channel.name}.txt"),
-                    )
-
-            if owner_id:
-                owner = guild.get_member(owner_id)
-                if owner:
-                    try:
-                        dm_buf = io.BytesIO(transcript_text.encode("utf-8"))
-                        await owner.send(
-                            content=f"📜 Here is a copy of your closed ticket transcript from **{guild.name}**:",
-                            embed=transcript_embed,
-                            file=discord.File(dm_buf, filename=f"transcript-{channel.name}.txt"),
-                        )
-                    except (discord.Forbidden, discord.HTTPException):
-                        pass
-        except Exception:
+            await channel.send(embed=closing_embed)
+        except discord.HTTPException:
             pass
 
-    await asyncio.sleep(5)
-    try:
-        await channel.delete(reason=f"Ticket closed by {closed_by}")
-    except discord.HTTPException as e:
-        await channel.send(f"⚠️ Failed to delete channel: `{e}`")
+        if guild:
+            try:
+                transcript_text = await generate_ticket_transcript(channel)
+                settings = await get_guild_settings(guild.id)
+                dest_channel_id = settings.get("ticket_transcript_channel_id") or settings.get("mod_log_channel_id")
+                owner_id = extract_ticket_owner_id(channel.topic)
+
+                transcript_embed = discord.Embed(
+                    title="📜 Ticket Transcript",
+                    description=f"Transcript saved for **#{channel.name}**.",
+                    color=discord.Color.blurple(),
+                    timestamp=discord.utils.utcnow(),
+                )
+                transcript_embed.add_field(name="Closed By", value=closed_by.mention, inline=True)
+                if owner_id:
+                    transcript_embed.add_field(name="Ticket Owner", value=f"<@{owner_id}>", inline=True)
+                transcript_embed.set_footer(text=f"Ticket ID: #{channel.id}")
+
+                if dest_channel_id:
+                    dest_channel = guild.get_channel(dest_channel_id)
+                    if isinstance(dest_channel, discord.TextChannel):
+                        file_buf = io.BytesIO(transcript_text.encode("utf-8"))
+                        await dest_channel.send(
+                            embed=transcript_embed,
+                            file=discord.File(file_buf, filename=f"transcript-{channel.name}.txt"),
+                        )
+
+                if owner_id:
+                    owner = guild.get_member(owner_id)
+                    if owner:
+                        try:
+                            dm_buf = io.BytesIO(transcript_text.encode("utf-8"))
+                            await owner.send(
+                                content=f"📜 Here is a copy of your closed ticket transcript from **{guild.name}**:",
+                                embed=transcript_embed,
+                                file=discord.File(dm_buf, filename=f"transcript-{channel.name}.txt"),
+                            )
+                        except (discord.Forbidden, discord.HTTPException):
+                            pass
+            except Exception:
+                pass
+
+        await asyncio.sleep(5)
+        try:
+            await channel.delete(reason=f"Ticket closed by {closed_by}")
+        except discord.NotFound:
+            pass
+        except discord.HTTPException as e:
+            try:
+                await channel.send(f"⚠️ Failed to delete channel: `{e}`")
+            except discord.HTTPException:
+                pass
+        return True
+    finally:
+        _CLOSING_CHANNELS.discard(channel.id)
 
 
 class CloseTicketView(ui.View):
@@ -141,6 +159,10 @@ class CloseTicketView(ui.View):
                 "❌ This command can only be used inside a ticket channel.",
                 ephemeral=True,
             )
+            return
+
+        if channel.id in _CLOSING_CHANNELS:
+            await interaction.response.send_message("⏳ This ticket is already closing.", ephemeral=True)
             return
 
         for child in self.children:
@@ -445,6 +467,9 @@ class Tickets(commands.Cog):
     async def ticket_close(self, interaction: discord.Interaction):
         channel = await self._require_ticket_access(interaction)
         if not channel:
+            return
+        if channel.id in _CLOSING_CHANNELS:
+            await interaction.response.send_message("⏳ This ticket is already closing.", ephemeral=True)
             return
         await interaction.response.send_message("🔒 Archiving transcript and closing ticket...", ephemeral=True)
         await _archive_and_close_ticket(channel, interaction.user, interaction.guild)
