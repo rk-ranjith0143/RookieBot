@@ -34,33 +34,49 @@ class Logging(commands.Cog):
         except discord.HTTPException:
             pass
 
-    @app_commands.command(name="setlogs", description="Set the channel where moderation and audit events will be logged")
-    @app_commands.describe(channel="The text channel for logs (leave empty to disable)")
+    @app_commands.command(name="setlogs", description="Set the channel for audit logs (disable or auto-create #mod-logs)")
+    @app_commands.describe(
+        channel="Text channel for logs (leave empty to disable, or set auto_create=True)",
+        auto_create="Auto-create a private #mod-logs channel if none is selected",
+    )
     @app_commands.checks.has_permissions(manage_guild=True)
     async def setlogs(
         self,
         interaction: discord.Interaction,
         channel: Optional[discord.TextChannel] = None,
+        auto_create: bool = False,
     ):
         guild = interaction.guild
         if not guild:
             await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
             return
 
+        was_created = False
+        if channel is None and auto_create:
+            from cogs.settings import ensure_text_channel
+            channel, was_created = await ensure_text_channel(guild, None, "mod-logs", staff_only=True)
+            if not channel:
+                await interaction.response.send_message(
+                    "❌ Missing `Manage Channels` permission to auto-create `#mod-logs`.",
+                    ephemeral=True,
+                )
+                return
+
         channel_id = channel.id if channel else None
         await update_guild_setting(guild.id, "mod_log_channel_id", channel_id)
 
         if channel:
+            created_note = " *(auto-created)*" if was_created else ""
             embed = discord.Embed(
                 title="📋 Mod-Logs Configured",
-                description=f"Server audit events will now be logged to {channel.mention}.",
+                description=f"Server audit events will now be logged to {channel.mention}{created_note}.",
                 color=discord.Color.green(),
                 timestamp=discord.utils.utcnow(),
             )
             embed.set_footer(text=f"Configured by {interaction.user.display_name}")
             await channel.send(embed=embed)
             await interaction.response.send_message(
-                f"✅ Mod-logs channel set to {channel.mention}!",
+                f"✅ Mod-logs channel set to {channel.mention}{created_note}!",
                 ephemeral=True,
             )
         else:

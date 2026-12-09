@@ -83,9 +83,9 @@ class HelpCategorySelect(discord.ui.Select):
                 name="Channel Control & Anti-Raid",
                 value=(
                     "• `/clear [amount] [member]` - Bulk delete up to 100 messages.\n"
-                    "• `/lock [channel] [reason]` - Lock a channel for `@everyone` during raids.\n"
+                    "• `/lock [channel] [reason] [duration]` - Lock a channel (with optional auto-unlock timer like `15m`, `2h`).\n"
                     "• `/unlock [channel]` - Restore default sending permissions.\n"
-                    "• `/slowmode [seconds] [channel]` - Set channel rate limits (0 to 6 hours).\n"
+                    "• `/slowmode [seconds] [channel] [duration]` - Set channel rate limits (0 to 6h, optional auto-reset timer).\n"
                     "• `/automod status` & `/automod toggle` - Manage invite, spam, mention, word & anti-raid shields.\n"
                     "• `/automod word add / remove / list` - Block custom restricted words or phrases."
                 ),
@@ -189,11 +189,11 @@ class HelpCategorySelect(discord.ui.Select):
                     "• `/sticky set [message]` - Pin an announcement that stays at the bottom of chat.\n"
                     "• `/tag add` / `/tag get` / `/tag list` - Custom server tags & canned FAQ responses.\n"
                     "• `/autoresponder add` - Trigger automated replies to specific keywords.\n"
-                    "• `/serverstats setup` - Live voice channels showing member & bot counts.\n"
+                    "• `/serverstats setup [timezone]` - Live voice counters (+ optional live clock channel).\n"
                     "• `/remindme [time] [message]` - Scheduled timers and alerts.\n"
                     "• `/ping`, `/botinfo` & `/vote` - Check latency, uptime, live stats & voting links.\n"
                     "• `/botservers [search]` - Inspect all servers where RookieBot is installed *(Bot Owner)*.\n"
-                    "• `/schedule add / list / toggle / remove` - Recurring automated channel announcements.\n"
+                    "• `/schedule add / list / toggle / remove` - Interval or exact daily clock-time announcements.\n"
                     "• `/testwelcome [kind]` - Live preview your configured welcome or leave message.\n"
                     "• `/snipe [index]` & `/editsnipe [index]` - Recover recently deleted or edited messages.\n"
                     "• `/afk [reason]` - Away status with mention auto-replies."

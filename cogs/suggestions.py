@@ -89,19 +89,34 @@ class Suggestions(commands.Cog):
 
     @app_commands.command(
         name="setsuggestchannel",
-        description="Set the channel where user suggestions will be posted",
+        description="Set the channel for user suggestions (auto-creates #suggestions if omitted)",
     )
-    @app_commands.describe(channel="The channel for community suggestions")
+    @app_commands.describe(channel="Channel for suggestions (leave empty to auto-create #suggestions)")
     @app_commands.default_permissions(manage_guild=True)
-    async def set_suggest_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
+    async def set_suggest_channel(
+        self,
+        interaction: discord.Interaction,
+        channel: Optional[discord.TextChannel] = None,
+    ):
         if not interaction.guild:
             await interaction.response.send_message("This command can only be used in a server.", ephemeral=True)
             return
 
-        await database.update_guild_setting(interaction.guild.id, "suggestion_channel_id", channel.id)
+        from cogs.settings import ensure_text_channel
+
+        target_channel, was_created = await ensure_text_channel(interaction.guild, channel, "suggestions")
+        if not target_channel:
+            await interaction.response.send_message(
+                "❌ Missing `Manage Channels` permission to auto-create `#suggestions`.",
+                ephemeral=True,
+            )
+            return
+
+        await database.update_guild_setting(interaction.guild.id, "suggestion_channel_id", target_channel.id)
+        created_note = " *(auto-created)*" if was_created else ""
         embed = discord.Embed(
             title="💡 Suggestions Channel Updated",
-            description=f"Community suggestions will now be submitted to {channel.mention}.",
+            description=f"Community suggestions will now be submitted to {target_channel.mention}{created_note}.",
             color=0x5865F2,
         )
         await interaction.response.send_message(embed=embed)

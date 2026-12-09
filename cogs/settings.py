@@ -358,6 +358,35 @@ async def _get_or_create_text_channel(
         return None, False
 
 
+async def ensure_text_channel(
+    guild: discord.Guild,
+    channel: Optional[discord.TextChannel],
+    default_name: str,
+    staff_only: bool = False,
+):
+    """Return provided channel, reuse an existing matching channel, or create one automatically."""
+    if channel is not None:
+        return channel, False
+    overwrites = None
+    if staff_only:
+        overwrites = {guild.default_role: discord.PermissionOverwrite(view_channel=False)}
+        if guild.me:
+            overwrites[guild.me] = discord.PermissionOverwrite(view_channel=True, send_messages=True, embed_links=True)
+    return await _get_or_create_text_channel(guild, default_name, None, overwrites=overwrites)
+
+
+async def ensure_role(
+    guild: discord.Guild,
+    role: Optional[discord.Role],
+    default_name: str,
+    color: Optional[discord.Color] = None,
+) -> Optional[discord.Role]:
+    """Return provided role, reuse an existing matching role, or create one automatically."""
+    if role is not None:
+        return role
+    return await _get_or_create_role(guild, default_name, color or discord.Color.green())
+
+
 async def _get_or_create_voice_channel(
     guild: discord.Guild,
     name: str,

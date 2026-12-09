@@ -85,8 +85,8 @@ class Verification(commands.Cog):
     async def verifysetup(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel,
-        role: discord.Role,
+        channel: Optional[discord.TextChannel] = None,
+        role: Optional[discord.Role] = None,
         title: Optional[str] = "Server Member Verification",
         description: Optional[str] = "Click the button below to verify your account and unlock access to the server.",
     ):
@@ -94,10 +94,28 @@ class Verification(commands.Cog):
             await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
             return
 
-        bot_member = interaction.guild.get_member(self.bot.user.id) if self.bot.user else None
-        if bot_member and role >= bot_member.top_role:
+        from cogs.settings import ensure_text_channel, ensure_role
+
+        target_channel, was_created = await ensure_text_channel(interaction.guild, channel, "verify")
+        if not target_channel:
             await interaction.response.send_message(
-                f"❌ I cannot assign {role.mention} because it is equal to or higher than my highest role.",
+                "❌ Missing `Manage Channels` permission to auto-create `#verify`. Please choose an existing channel.",
+                ephemeral=True,
+            )
+            return
+
+        target_role = await ensure_role(interaction.guild, role, "Verified", discord.Color.green())
+        if not target_role:
+            await interaction.response.send_message(
+                "❌ Missing `Manage Roles` permission to auto-create `@Verified`. Please choose an existing role.",
+                ephemeral=True,
+            )
+            return
+
+        bot_member = interaction.guild.get_member(self.bot.user.id) if self.bot.user else None
+        if bot_member and target_role >= bot_member.top_role:
+            await interaction.response.send_message(
+                f"❌ I cannot assign {target_role.mention} because it is equal to or higher than my highest role.",
                 ephemeral=True,
             )
             return
@@ -116,17 +134,18 @@ class Verification(commands.Cog):
         embed.set_footer(text=interaction.guild.name, icon_url=interaction.guild.icon.url if interaction.guild.icon else None)
 
         view = VerifyLaunchView()
-        sent_msg = await channel.send(embed=embed, view=view)
+        sent_msg = await target_channel.send(embed=embed, view=view)
 
         await database.set_verification_settings(
             guild_id=interaction.guild.id,
-            channel_id=channel.id,
-            role_id=role.id,
+            channel_id=target_channel.id,
+            role_id=target_role.id,
             message_id=sent_msg.id,
         )
 
+        created_note = " *(auto-created)*" if was_created else ""
         await interaction.response.send_message(
-            f"✅ Verification gate successfully deployed to {channel.mention} using role {role.mention}!",
+            f"✅ Verification gate successfully deployed to {target_channel.mention}{created_note} using role {target_role.mention}!",
             ephemeral=True,
         )
 

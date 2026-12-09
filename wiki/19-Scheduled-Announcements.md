@@ -17,17 +17,19 @@ Automatically post repeating announcements (events, bump reminders, rules remind
 ### 1. Requirements & Overview
 | Property | Value |
 | :--- | :--- |
-| **Command Syntax** | `/schedule add channel:<#ch> interval:<time> message:<text> [title:<text>] [start_delay:<time>]` |
+| **Command Syntax** | `/schedule add message:<text> [channel:<#ch>] [interval:<time>] [time_of_day:<HH:MM>] [timezone:<tz>] [title:<text>] [start_delay:<time>]` |
 | **Who Can Use It** | Members with **Manage Server** permission |
 | **Bot Needs** | **Send Messages** & **Embed Links** in target channel |
 | **Response Visibility** | Ephemeral Embed (`👁️ Only you can see this`) |
 
 ### 2. Parameters
-* **`channel`** *(Required)*: Target text channel where RookieBot will post.
-* **`interval`** *(Required)*: Repeat frequency (`1m` to `30d`, e.g., `30m`, `6h`, `1d`, `7d`).
 * **`message`** *(Required)*: Announcement message body (up to 2,000 characters).
+* **`channel`** *(Optional)*: Target text channel (if omitted, RookieBot automatically creates/reuses `#announcements`).
+* **`interval`** *(Optional)*: Repeat frequency (`1m` to `30d`, e.g., `30m`, `6h`, `1d`, `7d`). Omit if using `time_of_day`.
+* **`time_of_day`** *(Optional)*: Exact daily clock time (e.g., `09:00`, `21:30`, or `09:00 PM`).
+* **`timezone`** *(Optional)*: Timezone for `time_of_day` (e.g., `UTC`, `IST`, `EST`, `Asia/Kolkata`, `UTC+05:30`).
 * **`title`** *(Optional)*: Custom embed title (defaults to `📢 Scheduled Announcement`).
-* **`start_delay`** *(Optional)*: Delay before the **first** post (e.g., `5m`, `1h`). If omitted, the first post happens after 1 full `interval`.
+* **`start_delay`** *(Optional)*: Delay before the **first** interval post (e.g., `5m`, `1h`).
 
 ### 3. Exact Step-by-Step Process in Discord
 1. Type `/schedule add`.

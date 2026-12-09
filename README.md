@@ -70,8 +70,8 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 - `/timeout [member] [duration] [reason]`: Timeout disruptive members for up to 28 days.
 - `/untimeout [member]`: Remove an active timeout.
 - `/clear [amount] [member]`: Purge up to 100 messages from the channel, with optional user filtering.
-- `/slowmode [seconds] [channel]`: Adjust channel rate limits from 0s up to 6 hours to calm fast-moving chats.
-- `/lock [channel] [reason]`: Instantly lock channel sending permissions for `@everyone` during raids.
+- `/slowmode [seconds] [channel] [duration]`: Adjust channel rate limits from 0s up to 6 hours, with optional auto-reset timer.
+- `/lock [channel] [reason] [duration]`: Instantly lock channel sending permissions for `@everyone` with optional auto-unlock countdown.
 - `/unlock [channel]`: Restore normal channel permissions with confirmation embeds.
 
 ### 10. 💤 AFK Status System (`cogs/afk.py`)
@@ -216,8 +216,8 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 - Staff review submitted applications in `#review-channel` with persistent **`✅ Accept`** and **`❌ Deny`** buttons (auto-assigns `accept_role` and DMs applicants).
 - `/apply status` & `/apply disable`: Inspect or close server applications.
 
-### 29. 🗓️ Recurring Scheduled Announcements (`cogs/scheduler.py`)
-- `/schedule add [channel] [interval] [message] [title] [start_delay]`: Post automated repeating announcements (`1m` to `30d`) persisted in SQLite across restarts.
+### 29. 🗓️ Recurring & Daily Clock Scheduled Announcements (`cogs/scheduler.py`)
+- `/schedule add [message] [channel] [interval | time_of_day + timezone] [title] [start_delay]`: Post automated repeating announcements (`1m` to `30d`) OR exact daily clock times (e.g., `09:00` in `IST` / `UTC` / `America/New_York`) persisted in SQLite across restarts; auto-creates `#announcements` if no channel is picked.
 - `/schedule list`: Inspect active/paused schedules, repeat intervals, and next post countdowns.
 - `/schedule toggle [schedule_id] [enabled]` & `/schedule remove [schedule_id]`: Pause, resume, or delete scheduled announcements.
 
@@ -275,7 +275,7 @@ RookieBot/
 │   └── README.md        # Step-by-step Discord command tutorials (21 modules)
 ├── bot.py               # Main bot launcher and dynamic extension loader
 ├── database.py          # Asynchronous SQLite multi-tenant data layer & licensing
-├── test_bot.py          # Comprehensive 100-test automated test suite
+├── test_bot.py          # Comprehensive 104-test automated test suite
 ├── ORACLE_WEB_SETUP.md  # Free DuckDNS HTTPS + Oracle Cloud Web Dashboard guide
 ├── MONETIZATION.md      # SaaS, Stripe, and B2B Retainer playbook
 ├── Dockerfile           # Optimized production container
@@ -296,7 +296,7 @@ The bot includes an automated unit test suite that validates all 31 Cogs, 89 sla
 python test_bot.py -v
 ```
 
-All 100 test cases pass with a 100% success rate:
+All 104 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
 - ✅ 89 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)

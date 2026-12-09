@@ -15,7 +15,8 @@ from dotenv import load_dotenv
 
 import database
 from cogs.reminders import parse_time_string
-from cogs.scheduler import format_interval_human
+from cogs.scheduler import format_interval_human, format_schedule_cadence
+from time_utils import TIMEZONE_PRESETS, compute_next_daily_timestamp, parse_clock_time, parse_timezone
 
 load_dotenv()
 
@@ -36,9 +37,22 @@ _DASHBOARD_ERRORS: Dict[str, str] = {
     "empty_autoresponder": "Trigger and response cannot be empty.",
     "autoresponder_limit": "Auto-responder limit reached (50 max).",
     "missing_schedule_channel": "Please pick a target channel for the schedule.",
-    "invalid_schedule": "Interval must be between 1m and 30d and message cannot be empty.",
+    "invalid_schedule": "Provide either an interval (1m to 30d) or valid HH:MM daily time + message.",
     "invalid_autorole": "Please choose at least one valid Member or Bot role.",
     "invalid_level_role": "Level must be between 1 and 200 and a valid role must be selected.",
+    "channel_create_failed": "Could not create channel. Check channel name and bot Manage Channels permission.",
+    "channel_timer_failed": "Please select a valid channel and duration/slowmode setting.",
+}
+
+_AUTO_CHANNEL_PRESETS: Dict[str, tuple] = {
+    "mod-logs": ("mod-logs", True),
+    "welcome": ("welcome", False),
+    "goodbye": ("goodbye", False),
+    "suggestions": ("suggestions", False),
+    "ticket-transcripts": ("ticket-transcripts", True),
+    "counting": ("counting", False),
+    "starboard": ("starboard", False),
+    "announcements": ("announcements", False),
 }
 
 _SECURITY_HEADERS: Dict[str, str] = {
@@ -398,6 +412,8 @@ class RookieWebDashboard:
                 web.post("/dashboard/{guild_id}/schedules", self.dashboard_schedules_post),
                 web.post("/dashboard/{guild_id}/autoroles", self.dashboard_autoroles_post),
                 web.post("/dashboard/{guild_id}/levelroles", self.dashboard_levelroles_post),
+                web.post("/dashboard/{guild_id}/channels", self.dashboard_channels_post),
+                web.post("/dashboard/{guild_id}/channel-timer", self.dashboard_channel_timer_post),
             ]
         )
 
@@ -429,6 +445,66 @@ class RookieWebDashboard:
                 self._api_cache[path] = (now, data)
                 return data
             return None
+
+    async def _discord_bot_write(
+        self,
+        method: str,
+        path: str,
+        cfg: Dict[str, str],
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Any]:
+        """Execute a mutating Discord Bot REST request (POST/PATCH/PUT) and invalidate API cache."""
+        if not cfg["token"] or not self.http:
+            return None
+        headers = {"Authorization": f"Bot {cfg['token']}"}
+        async with self.http.request(method, f"{DISCORD_API_BASE}{path}", headers=headers, json=payload) as resp:
+            if resp.status in (200, 201, 204):
+                self._api_cache.clear()
+                if resp.status == 204:
+                    return {}
+                try:
+                    return await resp.json()
+                except Exception:
+                    return {}
+            return None
+
+    async def _create_guild_text_channel(
+        self, gid: int, name: str, staff_only: bool, cfg: Dict[str, str]
+    ) -> Optional[int]:
+        """Create a text channel (or return matching existing one) via Discord Bot REST API."""
+        slug = "".join(ch if (ch.isalnum() or ch == "-") else "-" for ch in name.lower().replace(" ", "-"))
+        slug = "-".join(part for part in slug.split("-") if part)[:90]
+        if not slug:
+            return None
+
+        existing_channels = await self._discord_bot_get(f"/guilds/{gid:d}/channels", cfg) or []
+        for ch in existing_channels:
+            if ch.get("type") in (0, 5) and str(ch.get("name", "")).lower() == slug:
+                return _parse_guild_id(str(ch.get("id", "")))
+
+        payload: Dict[str, Any] = {"name": slug, "type": 0}
+        if staff_only:
+            payload["permission_overwrites"] = [
+                {"id": str(gid), "type": 0, "deny": "1024", "allow": "0"},
+            ]
+        created = await self._discord_bot_write("POST", f"/guilds/{gid:d}/channels", cfg, payload=payload)
+        if isinstance(created, dict) and created.get("id"):
+            return _parse_guild_id(str(created["id"]))
+        return None
+
+    async def _resolve_or_create_channel(
+        self, raw_val: str, gid: int, cfg: Dict[str, str]
+    ) -> Optional[int]:
+        """Resolve an existing channel ID or auto-create a preset channel from '__create__:<slug>'."""
+        val = (raw_val or "").strip()
+        if val.startswith("__create__:"):
+            preset_key = val.split(":", 1)[1]
+            preset = _AUTO_CHANNEL_PRESETS.get(preset_key)
+            if not preset:
+                return None
+            ch_name, staff_only = preset
+            return await self._create_guild_text_channel(gid, ch_name, staff_only, cfg)
+        return _parse_guild_id(val)
 
     async def _resolve_user_profiles(
         self, user_ids: List[Any], cfg: Dict[str, str]
@@ -1107,8 +1183,10 @@ class RookieWebDashboard:
         )
         role_name_map = {str(r["id"]): str(r.get("name", r["id"])) for r in roles_raw if r.get("id")}
 
-        def _channel_options(selected_id: Optional[int]) -> str:
+        def _channel_options(selected_id: Optional[int], auto_slug: Optional[str] = None) -> str:
             opts = ['<option value="">-- Not Set --</option>']
+            if auto_slug and auto_slug in _AUTO_CHANNEL_PRESETS:
+                opts.append(f'<option value="__create__:{_esc(auto_slug)}">✨ Auto-Create #{_esc(auto_slug)}</option>')
             found = False
             for ch in text_channels:
                 cid = str(ch["id"])
@@ -1119,6 +1197,11 @@ class RookieWebDashboard:
             if selected_id and not found:
                 opts.append(f'<option value="{int(selected_id)}" selected>Channel #{int(selected_id)}</option>')
             return "\n".join(opts)
+
+        tz_options = "".join(
+            f'<option value="{_esc(tz_id)}">{_esc(tz_label)}</option>'
+            for tz_id, tz_label, _ in TIMEZONE_PRESETS
+        )
 
         def _role_options(selected_id: Optional[int]) -> str:
             opts = ['<option value="">-- Not Set --</option>']
@@ -1155,7 +1238,7 @@ class RookieWebDashboard:
         sched_rows = "".join(
             f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
             f'<div><strong>#{int(s["id"])} {_esc(s["title"][:40])}</strong> '
-            f'<span class="muted">(Every {format_interval_human(int(s["interval_seconds"]))} • {"🟢 Active" if s["is_enabled"] else "⏸️ Paused"})</span><br />'
+            f'<span class="muted">({_esc(format_schedule_cadence(s))} • {"🟢 Active" if s["is_enabled"] else "⏸️ Paused"})</span><br />'
             f'<span class="muted">{_esc(s["message"][:90])}</span></div>'
             f'<div style="display:flex;gap:8px;">'
             f'<form method="post" action="/dashboard/{gid:d}/schedules">'
@@ -1238,20 +1321,22 @@ class RookieWebDashboard:
           <div class="toggle-row"><span>🚨 Auto Anti-Raid Guard</span><input type="checkbox" name="anti_raid" value="1"{_chk('anti_raid')} /></div>
 
           <h3 style="margin-top:24px;">📺 Channel Routing & Greetings</h3>
+          <input id="channelSearch" type="text" placeholder="🔍 Filter channels across all dropdowns (e.g. mod, welcome, general)..." oninput="filterChannelSelects(this.value)" />
+
           <label for="mod_log_channel_id">Audit & Mod Logs Channel</label>
-          <select id="mod_log_channel_id" name="mod_log_channel_id">{_channel_options(gs.get('mod_log_channel_id'))}</select>
+          <select id="mod_log_channel_id" name="mod_log_channel_id" data-channel-select="1">{_channel_options(gs.get('mod_log_channel_id'), auto_slug='mod-logs')}</select>
 
           <label for="welcome_channel_id">Welcome Messages Channel</label>
-          <select id="welcome_channel_id" name="welcome_channel_id">{_channel_options(gs.get('welcome_channel_id'))}</select>
+          <select id="welcome_channel_id" name="welcome_channel_id" data-channel-select="1">{_channel_options(gs.get('welcome_channel_id'), auto_slug='welcome')}</select>
 
           <label for="leave_channel_id">Leave Notices Channel</label>
-          <select id="leave_channel_id" name="leave_channel_id">{_channel_options(gs.get('leave_channel_id'))}</select>
+          <select id="leave_channel_id" name="leave_channel_id" data-channel-select="1">{_channel_options(gs.get('leave_channel_id'), auto_slug='goodbye')}</select>
 
           <label for="suggestion_channel_id">Suggestions Channel</label>
-          <select id="suggestion_channel_id" name="suggestion_channel_id">{_channel_options(gs.get('suggestion_channel_id'))}</select>
+          <select id="suggestion_channel_id" name="suggestion_channel_id" data-channel-select="1">{_channel_options(gs.get('suggestion_channel_id'), auto_slug='suggestions')}</select>
 
           <label for="ticket_transcript_channel_id">Ticket Transcripts Archive Channel</label>
-          <select id="ticket_transcript_channel_id" name="ticket_transcript_channel_id">{_channel_options(gs.get('ticket_transcript_channel_id'))}</select>
+          <select id="ticket_transcript_channel_id" name="ticket_transcript_channel_id" data-channel-select="1">{_channel_options(gs.get('ticket_transcript_channel_id'), auto_slug='ticket-transcripts')}</select>
 
           <label for="welcome_message">Custom Welcome Message (Variables: {{user}}, {{username}}, {{server}}, {{count}})</label>
           <input id="welcome_message" type="text" name="welcome_message" value="{_esc(gs.get('welcome_message') or '')}" placeholder="Welcome {{user}} to {{server}}!" maxlength="500" />
@@ -1280,7 +1365,7 @@ class RookieWebDashboard:
               <input type="hidden" name="csrf" value="{csrf}" />
               <input type="hidden" name="action" value="set" />
               <label for="counting_channel_id">Counting Channel</label>
-              <select id="counting_channel_id" name="channel_id">{_channel_options(counting.get('channel_id') if counting else None)}</select>
+              <select id="counting_channel_id" name="channel_id" data-channel-select="1">{_channel_options(counting.get('channel_id') if counting else None, auto_slug='counting')}</select>
               <div class="toggle-row"><span>🧮 Allow Safe Math (e.g. 40+2)</span><input type="checkbox" name="allow_math" value="1"{' checked' if (not counting or counting.get('allow_math', 1)) else ''} /></div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <button type="submit" class="btn btn-primary">Save Counting</button>
@@ -1297,9 +1382,19 @@ class RookieWebDashboard:
             <input type="hidden" name="csrf" value="{csrf}" />
             <input type="hidden" name="action" value="add" />
             <label for="sched_channel_id">Target Channel</label>
-            <select id="sched_channel_id" name="channel_id" required>{_channel_options(None)}</select>
-            <label for="sched_interval">Interval (1m to 30d — e.g. 30m, 6h, 1d)</label>
-            <input id="sched_interval" type="text" name="interval" placeholder="1d" required maxlength="12" />
+            <select id="sched_channel_id" name="channel_id" data-channel-select="1" required>{_channel_options(None, auto_slug='announcements')}</select>
+            <label for="sched_interval">Repeat Interval (1m to 30d — e.g. 30m, 6h, 1d)</label>
+            <input id="sched_interval" type="text" name="interval" placeholder="1d (leave blank if setting exact Daily Time below)" maxlength="12" />
+            <div class="grid" style="margin-bottom:0;">
+              <div>
+                <label for="sched_daily_time">OR Exact Daily Time (HH:MM)</label>
+                <input id="sched_daily_time" type="text" name="daily_time" placeholder="09:00 or 21:30" maxlength="12" />
+              </div>
+              <div>
+                <label for="sched_timezone">Timezone (for Daily Time)</label>
+                <select id="sched_timezone" name="timezone">{tz_options}</select>
+              </div>
+            </div>
             <label for="sched_title">Embed Title</label>
             <input id="sched_title" type="text" name="title" placeholder="📢 Scheduled Announcement" maxlength="180" />
             <label for="sched_message">Announcement Message</label>
@@ -1315,7 +1410,7 @@ class RookieWebDashboard:
               <input type="hidden" name="csrf" value="{csrf}" />
               <input type="hidden" name="action" value="set" />
               <label for="starboard_channel_id">Starboard Channel</label>
-              <select id="starboard_channel_id" name="channel_id">{_channel_options(starboard.get('channel_id') if starboard else None)}</select>
+              <select id="starboard_channel_id" name="channel_id" data-channel-select="1">{_channel_options(starboard.get('channel_id') if starboard else None, auto_slug='starboard')}</select>
               <label for="starboard_threshold">Required ⭐ Stars (1–25)</label>
               <input id="starboard_threshold" type="number" name="threshold" min="1" max="25" value="{int(starboard.get('threshold', 3)) if starboard else 3}" required />
               <button type="submit" class="btn btn-primary">Save Starboard</button>
@@ -1370,9 +1465,57 @@ class RookieWebDashboard:
         </div>
 
         <div class="grid">
+          <div class="card">
+            <h3>➕ Quick Create Discord Channel</h3>
+            <p class="muted" style="margin-top:0;">Need a channel that doesn't exist yet? Create it directly from here (or choose <strong>✨ Auto-Create</strong> in any dropdown above).</p>
+            <form method="post" action="/dashboard/{gid:d}/channels">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <label for="new_channel_name">Channel Name</label>
+              <input id="new_channel_name" type="text" name="channel_name" placeholder="e.g. announcements or mod-logs" maxlength="90" required />
+              <div class="toggle-row"><span>🔒 Private Staff-Only Channel</span><input type="checkbox" name="staff_only" value="1" /></div>
+              <button type="submit" class="btn btn-primary">✨ Create Channel</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>⏱️ Timed Channel Lock & Slowmode</h3>
+            <form method="post" action="/dashboard/{gid:d}/channel-timer">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <label for="timer_channel_id">Target Channel</label>
+              <select id="timer_channel_id" name="channel_id" data-channel-select="1" required>{_channel_options(None)}</select>
+              <label for="timer_action">Action</label>
+              <select id="timer_action" name="action">
+                <option value="lock">🔒 Lock Channel (optional auto-unlock timer)</option>
+                <option value="unlock">🔓 Unlock Channel Now</option>
+                <option value="slowmode">⏱️ Set Slowmode (optional auto-reset timer)</option>
+              </select>
+              <label for="timer_duration">Auto-Expire Duration (optional, e.g. 15m, 2h, 1d)</label>
+              <input id="timer_duration" type="text" name="duration" placeholder="15m (leave blank for permanent)" maxlength="12" />
+              <label for="timer_slowmode_sec">Slowmode Seconds (0–21600, if Slowmode)</label>
+              <input id="timer_slowmode_sec" type="number" name="slowmode_seconds" min="0" max="21600" value="10" />
+              <button type="submit" class="btn btn-primary">⚡ Apply Channel Control</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="grid">
           <div class="card"><h3>📈 Top 5 Server XP</h3>{xp_rows}</div>
           <div class="card"><h3>🪙 Top 5 Richest Wallets</h3>{eco_rows}</div>
         </div>
+        <script>
+        function filterChannelSelects(q) {{
+          q = (q || '').toLowerCase().trim();
+          document.querySelectorAll('select[data-channel-select="1"]').forEach(function(sel) {{
+            Array.from(sel.options).forEach(function(opt) {{
+              if (!opt.value || opt.value.indexOf('__create__:') === 0 || opt.selected) {{
+                opt.hidden = false;
+                return;
+              }}
+              opt.hidden = Boolean(q && opt.text.toLowerCase().indexOf(q) === -1);
+            }});
+          }});
+        }}
+        </script>
         """
         return _html_response(guild_meta.get("name", "Server"), body, session=session, client_id=cfg["client_id"])
 
@@ -1399,15 +1542,16 @@ class RookieWebDashboard:
         for shield in ("anti_invite", "anti_spam", "anti_mass_mention", "anti_word_filter", "anti_raid"):
             await database.update_guild_setting(gid, shield, 1 if form.get(shield) == "1" else 0)
 
-        for ch_key in (
-            "mod_log_channel_id",
-            "welcome_channel_id",
-            "leave_channel_id",
-            "suggestion_channel_id",
-            "ticket_transcript_channel_id",
+        for ch_key, auto_preset in (
+            ("mod_log_channel_id", "mod-logs"),
+            ("welcome_channel_id", "welcome"),
+            ("leave_channel_id", "goodbye"),
+            ("suggestion_channel_id", "suggestions"),
+            ("ticket_transcript_channel_id", "ticket-transcripts"),
         ):
             raw_val = str(form.get(ch_key, "")).strip()
-            await database.update_guild_setting(gid, ch_key, _parse_guild_id(raw_val))
+            resolved = await self._resolve_or_create_channel(raw_val, gid, cfg) if raw_val else None
+            await database.update_guild_setting(gid, ch_key, resolved)
 
         for msg_key in ("welcome_message", "leave_message"):
             raw_msg = str(form.get(msg_key, "")).strip()[:500]
@@ -1436,7 +1580,7 @@ class RookieWebDashboard:
         if action == "disable":
             await database.disable_counting_channel(gid)
         else:
-            ch_id = _parse_guild_id(str(form.get("channel_id", "")).strip())
+            ch_id = await self._resolve_or_create_channel(str(form.get("channel_id", "")).strip(), gid, cfg)
             if ch_id is None:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_counting_channel")
             await database.set_counting_channel(gid, ch_id, allow_math=form.get("allow_math") == "1")
@@ -1449,7 +1593,7 @@ class RookieWebDashboard:
         if action == "disable":
             await database.disable_starboard(gid)
         else:
-            ch_id = _parse_guild_id(str(form.get("channel_id", "")).strip())
+            ch_id = await self._resolve_or_create_channel(str(form.get("channel_id", "")).strip(), gid, cfg)
             if ch_id is None:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_starboard_channel")
             try:
@@ -1484,14 +1628,33 @@ class RookieWebDashboard:
         session, gid, form = await self._authorize_guild_post(request, cfg)
         action = str(form.get("action", "")).strip()
         if action == "add":
-            ch_id = _parse_guild_id(str(form.get("channel_id", "")).strip())
-            interval_sec = parse_time_string(str(form.get("interval", "")))
+            ch_id = await self._resolve_or_create_channel(str(form.get("channel_id", "")).strip(), gid, cfg)
+            raw_interval = str(form.get("interval", "")).strip()
+            raw_daily_time = str(form.get("daily_time", "")).strip()
+            raw_tz = str(form.get("timezone", "UTC")).strip() or "UTC"
             msg = str(form.get("message", "")).strip()[:1800]
             title = (str(form.get("title", "")).strip() or "📢 Scheduled Announcement")[:180]
             if ch_id is None:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=missing_schedule_channel")
-            if interval_sec < 60 or interval_sec > 86400 * 30 or not msg:
+            if not msg:
                 raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_schedule")
+
+            daily_time_norm: Optional[str] = None
+            tz_canonical = "UTC"
+            if raw_daily_time:
+                try:
+                    _, _, daily_time_norm = parse_clock_time(raw_daily_time)
+                    tz_canonical, _, _ = parse_timezone(raw_tz)
+                    next_run_at = compute_next_daily_timestamp(daily_time_norm, tz_canonical)
+                    interval_sec = 86400
+                except ValueError:
+                    raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_schedule")
+            else:
+                interval_sec = parse_time_string(raw_interval)
+                if interval_sec < 60 or interval_sec > 86400 * 30:
+                    raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_schedule")
+                next_run_at = time.time() + interval_sec
+
             uid = _parse_guild_id(str(session.get("user", {}).get("id", ""))) or 0
             await database.add_scheduled_message(
                 guild_id=gid,
@@ -1500,7 +1663,9 @@ class RookieWebDashboard:
                 title=title,
                 message=msg,
                 interval_seconds=interval_sec,
-                next_run_at=time.time() + interval_sec,
+                next_run_at=next_run_at,
+                daily_time=daily_time_norm,
+                timezone=tz_canonical,
             )
         elif action == "toggle":
             sid = _parse_guild_id(str(form.get("schedule_id", "")).strip())
@@ -1544,6 +1709,88 @@ class RookieWebDashboard:
         if not (1 <= level <= 200) or role_id is None:
             raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_level_role")
         await database.add_level_role(gid, level, role_id)
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+
+    async def dashboard_channels_post(self, request: web.Request) -> web.Response:
+        """Create a new Discord text channel from the web dashboard."""
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+        ch_name = str(form.get("channel_name", "")).strip()
+        staff_only = form.get("staff_only") == "1"
+        created_id = await self._create_guild_text_channel(gid, ch_name, staff_only, cfg)
+        if created_id is None:
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=channel_create_failed")
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+
+    async def dashboard_channel_timer_post(self, request: web.Request) -> web.Response:
+        """Apply timed channel lock, unlock, or slowmode from the web dashboard."""
+        cfg = _get_config()
+        session, gid, form = await self._authorize_guild_post(request, cfg)
+        ch_id = _parse_guild_id(str(form.get("channel_id", "")).strip())
+        action = str(form.get("action", "")).strip()
+        raw_dur = str(form.get("duration", "")).strip()
+        uid = _parse_guild_id(str(session.get("user", {}).get("id", ""))) or 0
+        if ch_id is None or action not in ("lock", "unlock", "slowmode"):
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=channel_timer_failed")
+
+        dur_sec = 0
+        if raw_dur:
+            dur_sec = parse_time_string(raw_dur)
+            if dur_sec < 30 or dur_sec > 86400 * 30:
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=channel_timer_failed")
+
+        if action in ("lock", "unlock"):
+            channels = await self._discord_bot_get(f"/guilds/{gid:d}/channels", cfg) or []
+            target = next((c for c in channels if str(c.get("id")) == str(ch_id)), None)
+            overwrites = target.get("permission_overwrites", []) if isinstance(target, dict) else []
+            everyone_ow = next((ow for ow in overwrites if str(ow.get("id")) == str(gid)), {})
+            allow_bits = int(everyone_ow.get("allow") or 0)
+            deny_bits = int(everyone_ow.get("deny") or 0)
+            if action == "lock":
+                deny_bits |= 2048
+                allow_bits &= ~2048
+            else:
+                deny_bits &= ~2048
+            res = await self._discord_bot_write(
+                "PUT",
+                f"/channels/{ch_id:d}/permissions/{gid:d}",
+                cfg,
+                payload={"type": 0, "allow": str(allow_bits), "deny": str(deny_bits)},
+            )
+            if res is None:
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=channel_timer_failed")
+            if action == "lock" and dur_sec > 0:
+                await database.add_timed_action(
+                    guild_id=gid,
+                    user_id=ch_id,
+                    action_type="unlock",
+                    expires_at=time.time() + dur_sec,
+                    moderator_id=uid,
+                    reason="Web Dashboard timed lock",
+                )
+        else:
+            try:
+                seconds = max(0, min(21600, int(str(form.get("slowmode_seconds", "0")).strip())))
+            except ValueError:
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=channel_timer_failed")
+            res = await self._discord_bot_write(
+                "PATCH",
+                f"/channels/{ch_id:d}",
+                cfg,
+                payload={"rate_limit_per_user": seconds},
+            )
+            if res is None:
+                raise web.HTTPFound(f"/dashboard/{gid:d}?err=channel_timer_failed")
+            if seconds > 0 and dur_sec > 0:
+                await database.add_timed_action(
+                    guild_id=gid,
+                    user_id=ch_id,
+                    action_type="slowmode_reset",
+                    expires_at=time.time() + dur_sec,
+                    moderator_id=uid,
+                    reason=f"Web Dashboard {seconds}s slowmode",
+                )
+
         raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
 
 

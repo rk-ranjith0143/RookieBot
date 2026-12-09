@@ -140,25 +140,36 @@ class Counting(commands.Cog):
         except (discord.Forbidden, discord.HTTPException):
             pass
 
-    @counting_group.command(name="setup", description="Set up the server counting minigame channel")
+    @counting_group.command(name="setup", description="Set up the server counting minigame channel (auto-creates if omitted)")
     @app_commands.describe(
-        channel="Text channel dedicated to the counting minigame",
+        channel="Text channel for counting (leave empty to auto-create #counting)",
         allow_math="Allow simple arithmetic expressions like 40+2 (defaults to True)",
     )
     @app_commands.checks.has_permissions(manage_channels=True)
     async def counting_setup(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel,
+        channel: Optional[discord.TextChannel] = None,
         allow_math: bool = True,
     ):
-        await database.set_counting_channel(interaction.guild.id, channel.id, allow_math=allow_math)
+        from cogs.settings import ensure_text_channel
+
+        target_channel, was_created = await ensure_text_channel(interaction.guild, channel, "counting")
+        if not target_channel:
+            await interaction.response.send_message(
+                "❌ Missing `Manage Channels` permission to auto-create `#counting`. Please create or choose a channel manually.",
+                ephemeral=True,
+            )
+            return
+
+        await database.set_counting_channel(interaction.guild.id, target_channel.id, allow_math=allow_math)
         settings = await database.get_counting_settings(interaction.guild.id)
         next_num = (settings["current_count"] + 1) if settings else 1
+        created_note = " *(auto-created)*" if was_created else ""
 
         embed = discord.Embed(
             title="🔢 Counting Channel Configured",
-            description=f"The counting minigame is now active in {channel.mention}!",
+            description=f"The counting minigame is now active in {target_channel.mention}{created_note}!",
             color=discord.Color.green(),
             timestamp=discord.utils.utcnow(),
         )

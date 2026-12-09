@@ -499,10 +499,21 @@ def init_db_sync():
                 message TEXT,
                 interval_seconds INTEGER,
                 next_run_at REAL,
-                is_enabled INTEGER DEFAULT 1
+                is_enabled INTEGER DEFAULT 1,
+                daily_time TEXT DEFAULT NULL,
+                timezone TEXT DEFAULT 'UTC'
             )
             """
         )
+
+        for _sched_col in (
+            "ALTER TABLE scheduled_messages ADD COLUMN daily_time TEXT DEFAULT NULL",
+            "ALTER TABLE scheduled_messages ADD COLUMN timezone TEXT DEFAULT 'UTC'",
+        ):
+            try:
+                conn.execute(_sched_col)
+            except sqlite3.OperationalError:
+                pass
 
         conn.execute(
             """
@@ -3232,17 +3243,30 @@ def _add_scheduled_message_sync(
     message: str,
     interval_seconds: int,
     next_run_at: float,
+    daily_time: Optional[str] = None,
+    timezone: str = "UTC",
 ) -> int:
     with _get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
             """
             INSERT INTO scheduled_messages (
-                guild_id, channel_id, author_id, title, message, interval_seconds, next_run_at, is_enabled
+                guild_id, channel_id, author_id, title, message,
+                interval_seconds, next_run_at, is_enabled, daily_time, timezone
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
             """,
-            (guild_id, channel_id, author_id, title, message, interval_seconds, next_run_at),
+            (
+                guild_id,
+                channel_id,
+                author_id,
+                title,
+                message,
+                interval_seconds,
+                next_run_at,
+                daily_time,
+                timezone or "UTC",
+            ),
         )
         conn.commit()
         return cursor.lastrowid
@@ -3256,6 +3280,8 @@ async def add_scheduled_message(
     message: str,
     interval_seconds: int,
     next_run_at: float,
+    daily_time: Optional[str] = None,
+    timezone: str = "UTC",
 ) -> int:
     return await asyncio.to_thread(
         _add_scheduled_message_sync,
@@ -3266,6 +3292,8 @@ async def add_scheduled_message(
         message,
         interval_seconds,
         next_run_at,
+        daily_time,
+        timezone,
     )
 
 

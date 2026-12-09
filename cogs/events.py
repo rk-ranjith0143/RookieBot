@@ -177,8 +177,9 @@ class Events(commands.Cog):
 
     @app_commands.command(name="setwelcome", description="Configure automated welcome greetings and custom channel")
     @app_commands.describe(
-        channel="Text channel to send welcome cards (leave blank to disable)",
+        channel="Text channel for welcome cards (leave blank to disable, or set auto_create=True)",
         custom_message="Custom template (use {user}, {username}, {server}, {count})",
+        auto_create="Auto-create #welcome if no channel is selected",
     )
     @app_commands.checks.has_permissions(manage_guild=True)
     async def setwelcome(
@@ -186,11 +187,20 @@ class Events(commands.Cog):
         interaction: discord.Interaction,
         channel: Optional[discord.TextChannel] = None,
         custom_message: Optional[str] = None,
+        auto_create: bool = False,
     ):
         guild = interaction.guild
         if not guild:
             await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
             return
+
+        was_created = False
+        if channel is None and auto_create:
+            from cogs.settings import ensure_text_channel
+            channel, was_created = await ensure_text_channel(guild, None, "welcome")
+            if not channel:
+                await interaction.response.send_message("❌ Missing `Manage Channels` permission to auto-create `#welcome`.", ephemeral=True)
+                return
 
         channel_id = channel.id if channel else None
         await update_guild_setting(guild.id, "welcome_channel_id", channel_id)
@@ -199,10 +209,11 @@ class Events(commands.Cog):
 
         if channel:
             msg_preview = custom_message or "Default Embed Welcome Card"
+            created_note = " *(auto-created)*" if was_created else ""
             embed = discord.Embed(
                 title="👋 Welcome System Configured",
                 description=(
-                    f"New member greetings will be sent to {channel.mention}.\n\n"
+                    f"New member greetings will be sent to {channel.mention}{created_note}.\n\n"
                     f"**Template:** `{msg_preview}`"
                 ),
                 color=discord.Color.green(),
@@ -215,8 +226,9 @@ class Events(commands.Cog):
 
     @app_commands.command(name="setleave", description="Configure automated departure/goodbye messages")
     @app_commands.describe(
-        channel="Text channel to send leave cards (leave blank to disable)",
+        channel="Text channel for leave cards (leave blank to disable, or set auto_create=True)",
         custom_message="Custom template (use {username}, {server}, {count})",
+        auto_create="Auto-create #goodbye if no channel is selected",
     )
     @app_commands.checks.has_permissions(manage_guild=True)
     async def setleave(
@@ -224,11 +236,20 @@ class Events(commands.Cog):
         interaction: discord.Interaction,
         channel: Optional[discord.TextChannel] = None,
         custom_message: Optional[str] = None,
+        auto_create: bool = False,
     ):
         guild = interaction.guild
         if not guild:
             await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
             return
+
+        was_created = False
+        if channel is None and auto_create:
+            from cogs.settings import ensure_text_channel
+            channel, was_created = await ensure_text_channel(guild, None, "goodbye")
+            if not channel:
+                await interaction.response.send_message("❌ Missing `Manage Channels` permission to auto-create `#goodbye`.", ephemeral=True)
+                return
 
         channel_id = channel.id if channel else None
         await update_guild_setting(guild.id, "leave_channel_id", channel_id)
@@ -237,10 +258,11 @@ class Events(commands.Cog):
 
         if channel:
             msg_preview = custom_message or "Default Goodbye Embed"
+            created_note = " *(auto-created)*" if was_created else ""
             embed = discord.Embed(
                 title="👋 Leave Messages Configured",
                 description=(
-                    f"Departure notices will be sent to {channel.mention}.\n\n"
+                    f"Departure notices will be sent to {channel.mention}{created_note}.\n\n"
                     f"**Template:** `{msg_preview}`"
                 ),
                 color=discord.Color.orange(),

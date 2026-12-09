@@ -213,20 +213,30 @@ class Birthdays(commands.Cog):
         )
         await interaction.response.send_message(embed=embed)
 
-    @birthday_group.command(name="setup", description="Configure automated daily birthday announcements")
+    @birthday_group.command(name="setup", description="Configure automated daily birthday announcements (auto-creates #birthdays if omitted)")
     @app_commands.describe(
-        channel="Channel where birthday celebration cards will be posted",
+        channel="Channel for birthday cards (leave empty to auto-create #birthdays)",
         role="Optional Birthday role granted on a member's birthday",
     )
     @app_commands.checks.has_permissions(manage_guild=True)
     async def birthday_setup(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel,
+        channel: Optional[discord.TextChannel] = None,
         role: Optional[discord.Role] = None,
     ):
         if not interaction.guild:
             await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
+            return
+
+        from cogs.settings import ensure_text_channel
+
+        target_channel, was_created = await ensure_text_channel(interaction.guild, channel, "birthdays")
+        if not target_channel:
+            await interaction.response.send_message(
+                "❌ Missing `Manage Channels` permission to auto-create `#birthdays`.",
+                ephemeral=True,
+            )
             return
 
         bot_member = interaction.guild.get_member(self.bot.user.id) if self.bot.user else interaction.guild.me
@@ -238,12 +248,13 @@ class Birthdays(commands.Cog):
             return
 
         role_id = role.id if role else None
-        await database.set_birthday_settings(interaction.guild.id, channel.id, role_id)
+        await database.set_birthday_settings(interaction.guild.id, target_channel.id, role_id)
+        created_note = " *(auto-created)*" if was_created else ""
 
         embed = discord.Embed(
             title="🎂 Birthday System Configured",
             description=(
-                f"• **Announcement Channel:** {channel.mention}\n"
+                f"• **Announcement Channel:** {target_channel.mention}{created_note}\n"
                 f"• **Birthday Role:** {role.mention if role else '*(None)*'}\n\n"
                 "Members can save their birthdays anytime using `/birthday set`!"
             ),

@@ -2690,6 +2690,311 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         case_emb = inter.response.send_message.call_args.kwargs["embed"]
         self.assertIn(f"Case #{cases[0]['id']}", case_emb.title)
 
+    async def test_auto_create_missing_channels_and_exact_schedules(self):
+        """Verify setup commands auto-create missing channels/roles and exact daily clock-time schedules work."""
+        import time as pytime
+        from time_utils import (
+            compute_next_daily_timestamp,
+            format_clock_channel_name,
+            parse_clock_time,
+            parse_timezone,
+        )
+
+        # Timezone & daily clock math checks
+        canon_ist, _, badge_ist = parse_timezone("IST")
+        self.assertEqual((canon_ist, badge_ist), ("Asia/Kolkata", "IST"))
+        canon_off, _, _ = parse_timezone("UTC+05:30")
+        self.assertEqual(canon_off, "UTC+05:30")
+        self.assertEqual(parse_clock_time("09:30 PM"), (21, 30, "21:30"))
+
+        base_ts = 1_700_000_000.0
+        next_ts = compute_next_daily_timestamp("09:00", "IST", after_ts=base_ts)
+        self.assertGreater(next_ts, base_ts)
+        self.assertLessEqual(next_ts - base_ts, 86400.0)
+        self.assertIn("IST", format_clock_channel_name("Asia/Kolkata", now=base_ts))
+
+        # Mock guild with zero pre-created text channels or extra roles
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 771122
+        guild.name = "Fresh Server"
+        guild.icon = None
+        guild.default_role = MagicMock(spec=discord.Role)
+        guild.roles = [guild.default_role]
+        guild.text_channels = []
+        guild.me = MagicMock(spec=discord.Member)
+        guild.me.id = 999000
+        guild.me.top_role = MagicMock()
+        guild.me.top_role.__ge__ = MagicMock(return_value=False)
+        guild.get_member = MagicMock(return_value=guild.me)
+
+        created_chan_names = []
+        chan_seq = [880000]
+
+        async def _mock_create_text(name, **kwargs):
+            chan_seq[0] += 1
+            created_chan_names.append(name)
+            ch = MagicMock(spec=discord.TextChannel)
+            ch.id = chan_seq[0]
+            ch.name = name
+            ch.mention = f"#{name}"
+            ch.permissions_for = MagicMock(return_value=discord.Permissions(send_messages=True, embed_links=True))
+            ch.send = AsyncMock(return_value=MagicMock(id=990000 + chan_seq[0]))
+            guild.text_channels.append(ch)
+            return ch
+
+        role_seq = [770000]
+
+        async def _mock_create_role(name, **kwargs):
+            role_seq[0] += 1
+            r = MagicMock(spec=discord.Role)
+            r.id = role_seq[0]
+            r.name = name
+            r.mention = f"@{name}"
+            r.__ge__ = MagicMock(return_value=False)
+            guild.roles.append(r)
+            return r
+
+        guild.create_text_channel = AsyncMock(side_effect=_mock_create_text)
+        guild.create_role = AsyncMock(side_effect=_mock_create_role)
+
+        inter = MagicMock(spec=discord.Interaction)
+        inter.guild = guild
+        inter.user = MagicMock(spec=discord.Member, id=111, display_name="Admin")
+        inter.response = AsyncMock()
+
+        # Run setup commands WITHOUT passing any channel/role
+        count_cog = self.bot.get_cog("Counting")
+        await count_cog.counting_setup.callback(count_cog, inter)
+        self.assertIn("counting", created_chan_names)
+        self.assertIsNotNone(await database.get_counting_settings(guild.id))
+
+        sb_cog = self.bot.get_cog("Starboard")
+        await sb_cog.setup_starboard.callback(sb_cog, inter)
+        self.assertIn("starboard", created_chan_names)
+        self.assertIsNotNone(await database.get_starboard_settings(guild.id))
+
+        sug_cog = self.bot.get_cog("Suggestions")
+        await sug_cog.set_suggest_channel.callback(sug_cog, inter)
+        self.assertIn("suggestions", created_chan_names)
+
+        bday_cog = self.bot.get_cog("Birthdays")
+        await bday_cog.birthday_setup.callback(bday_cog, inter)
+        self.assertIn("birthdays", created_chan_names)
+
+        ver_cog = self.bot.get_cog("Verification")
+        await ver_cog.verifysetup.callback(ver_cog, inter)
+        self.assertIn("verify", created_chan_names)
+        self.assertTrue(any(r.name == "Verified" for r in guild.roles))
+
+        log_cog = self.bot.get_cog("Logging")
+        await log_cog.setlogs.callback(log_cog, inter, channel=None, auto_create=True)
+        self.assertIn("mod-logs", created_chan_names)
+
+        ev_cog = self.bot.get_cog("Events")
+        await ev_cog.setwelcome.callback(ev_cog, inter, channel=None, auto_create=True)
+        await ev_cog.setleave.callback(ev_cog, inter, channel=None, auto_create=True)
+        self.assertIn("welcome", created_chan_names)
+        self.assertIn("goodbye", created_chan_names)
+
+        # Scheduler exact daily clock time with auto-created #announcements
+        sched_cog = self.bot.get_cog("Scheduler")
+        await sched_cog.schedule_add.callback(
+            sched_cog,
+            inter,
+            message="Good morning team!",
+            channel=None,
+            time_of_day="09:00",
+            timezone="IST",
+        )
+        self.assertIn("announcements", created_chan_names)
+        rows = await database.get_guild_scheduled_messages(guild.id)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["daily_time"], "09:00")
+        self.assertEqual(rows[0]["timezone"], "Asia/Kolkata")
+
+        # Fire scheduler_loop and verify daily_time reschedules cleanly in future
+        ann_ch = guild.text_channels[-1]
+        await database.advance_scheduled_message(rows[0]["id"], pytime.time() - 5)
+        orig_get_ch = self.bot.get_channel
+        self.bot.get_channel = MagicMock(return_value=ann_ch)
+        try:
+            await sched_cog.scheduler_loop()
+            ann_ch.send.assert_called()
+        finally:
+            self.bot.get_channel = orig_get_ch
+        rows_after = await database.get_guild_scheduled_messages(guild.id)
+        self.assertGreater(rows_after[0]["next_run_at"], pytime.time() + 60)
+
+    async def test_timed_lock_slowmode_clock_stats_and_web_channel_tools(self):
+        """Verify timed lock/slowmode, live clock ServerStats, searchable Web channel tools, and Web daily schedules."""
+        import aiohttp.test_utils
+        from web.app import RookieWebDashboard, SESSION_COOKIE_NAME, sign_payload, _get_config
+
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 445566
+        guild.name = "Test Guild"
+        guild.member_count = 50
+        guild.members = []
+        guild.default_role = MagicMock(spec=discord.Role)
+        ch = MagicMock(spec=discord.TextChannel)
+        ch.id = 990011
+        ch.name = "general"
+        ch.mention = "#general"
+        ch.overwrites_for = MagicMock(return_value=discord.PermissionOverwrite())
+        ch.set_permissions = AsyncMock()
+        ch.edit = AsyncMock()
+        ch.send = AsyncMock()
+        guild.get_channel = MagicMock(return_value=ch)
+
+        inter = MagicMock(spec=discord.Interaction)
+        inter.guild = guild
+        inter.user = MagicMock(spec=discord.Member, id=111)
+        inter.response = AsyncMock()
+        inter.followup = AsyncMock()
+
+        mod_cog = self.bot.get_cog("Moderation")
+        await mod_cog.lock.callback(mod_cog, inter, channel=ch, reason="Raid guard", duration="10m")
+        await mod_cog.slowmode.callback(mod_cog, inter, seconds=15, channel=ch, duration="5m")
+        due_unlocks = await database.get_due_timed_actions(10**12, action_type="unlock")
+        due_slows = await database.get_due_timed_actions(10**12, action_type="slowmode_reset")
+        self.assertEqual(len(due_unlocks), 1)
+        self.assertEqual(len(due_slows), 1)
+
+        # Backdate expirations and verify tempban_loop auto-unlocks & resets slowmode
+        with database._get_connection() as conn:
+            conn.execute("UPDATE timed_actions SET expires_at = 1.0 WHERE guild_id = ?", (guild.id,))
+            conn.commit()
+        orig_get_guild = self.bot.get_guild
+        self.bot.get_guild = MagicMock(return_value=guild)
+        ch.set_permissions.reset_mock()
+        ch.edit.reset_mock()
+        try:
+            await mod_cog.tempban_loop()
+            ch.set_permissions.assert_called()
+            ch.edit.assert_called_with(slowmode_delay=0, reason="Temporary slowmode expired")
+        finally:
+            self.bot.get_guild = orig_get_guild
+
+        # ServerStats with live timezone clock channel
+        stats_cog = self.bot.get_cog("ServerStats")
+        stat_vcs = []
+
+        async def _mock_create_cat(**kwargs):
+            cat = MagicMock(spec=discord.CategoryChannel)
+            cat.id = 6001
+            cat.name = kwargs.get("name", "📊 Server Stats")
+            return cat
+
+        vc_id_seq = [6100]
+
+        async def _mock_create_vc(**kwargs):
+            vc_id_seq[0] += 1
+            vc = MagicMock(spec=discord.VoiceChannel)
+            vc.id = vc_id_seq[0]
+            vc.name = kwargs["name"]
+            vc.mention = f"#{vc.name}"
+            vc.edit = AsyncMock()
+            stat_vcs.append(vc)
+            return vc
+
+        guild.create_category = AsyncMock(side_effect=_mock_create_cat)
+        guild.create_voice_channel = AsyncMock(side_effect=_mock_create_vc)
+        await stats_cog.setup_stats.callback(stats_cog, inter, timezone="IST")
+        stats_rows = await database.get_server_stat_channels(guild.id)
+        clock_rows = [r for r in stats_rows if r["stat_type"] == "clock"]
+        self.assertEqual(len(clock_rows), 1)
+        self.assertEqual(clock_rows[0]["format_string"], "Asia/Kolkata")
+        self.assertTrue(any("🕒" in vc.name and "IST" in vc.name for vc in stat_vcs))
+
+        # Web dashboard: searchable picker, __create__ auto-creation, daily clock schedule, & channel-timer
+        cfg = _get_config()
+        token = sign_payload(
+            {
+                "user": {"id": "111", "username": "Owner"},
+                "guilds": [{"id": "445566", "name": "Test Guild", "icon": None}],
+                "csrf": "csrf_tok_789",
+            },
+            cfg["session_secret"],
+        )
+        await database.sync_bot_guilds(
+            [{"guild_id": 445566, "name": "Test Guild", "member_count": 50, "owner_id": 111}]
+        )
+        dash = RookieWebDashboard()
+        created_web_channels = []
+        web_ch_seq = [950000]
+
+        async def _mock_bot_get(path, _cfg, ttl=30.0):
+            if path.endswith("/channels"):
+                return [
+                    {"id": "990011", "name": "general", "type": 0, "position": 0, "permission_overwrites": []},
+                ]
+            if path.endswith("/roles"):
+                return [{"id": "445566", "name": "@everyone", "managed": False, "position": 0}]
+            return None
+
+        async def _mock_bot_write(method, path, _cfg, payload=None):
+            if method == "POST" and path.endswith("/channels"):
+                web_ch_seq[0] += 1
+                created_web_channels.append((payload.get("name"), bool(payload.get("permission_overwrites"))))
+                return {"id": str(web_ch_seq[0]), "name": payload.get("name")}
+            return {}
+
+        dash._discord_bot_get = _mock_bot_get
+        dash._discord_bot_write = _mock_bot_write
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
+            page = await client.get("/dashboard/445566")
+            self.assertEqual(page.status, 200)
+            html_txt = await page.text()
+            self.assertIn("channelSearch", html_txt)
+            self.assertIn("__create__:mod-logs", html_txt)
+            self.assertIn("sched_daily_time", html_txt)
+            self.assertIn("Timed Channel Lock & Slowmode", html_txt)
+
+            # Submit settings with __create__:mod-logs -> auto-creates private #mod-logs and stores ID
+            await client.post(
+                "/dashboard/445566",
+                data={"csrf": "csrf_tok_789", "mod_log_channel_id": "__create__:mod-logs"},
+                allow_redirects=False,
+            )
+            self.assertIn(("mod-logs", True), created_web_channels)
+            self.assertEqual((await database.get_guild_settings(445566))["mod_log_channel_id"], 950001)
+
+            # Quick Create Channel endpoint
+            await client.post(
+                "/dashboard/445566/channels",
+                data={"csrf": "csrf_tok_789", "channel_name": "Community Events", "staff_only": "0"},
+                allow_redirects=False,
+            )
+            self.assertIn(("community-events", False), created_web_channels)
+
+            # Daily clock schedule + __create__:announcements
+            await client.post(
+                "/dashboard/445566/schedules",
+                data={
+                    "csrf": "csrf_tok_789",
+                    "action": "add",
+                    "channel_id": "__create__:announcements",
+                    "daily_time": "21:30",
+                    "timezone": "Asia/Kolkata",
+                    "title": "Nightly Update",
+                    "message": "Daily evening reminder!",
+                },
+                allow_redirects=False,
+            )
+            self.assertIn(("announcements", False), created_web_channels)
+            web_scheds = await database.get_guild_scheduled_messages(445566)
+            self.assertTrue(any(s.get("daily_time") == "21:30" and s.get("timezone") == "Asia/Kolkata" for s in web_scheds))
+
+            # Timed channel lock via Web Dashboard
+            await client.post(
+                "/dashboard/445566/channel-timer",
+                data={"csrf": "csrf_tok_789", "channel_id": "990011", "action": "lock", "duration": "20m"},
+                allow_redirects=False,
+            )
+            web_unlocks = await database.get_due_timed_actions(10**12, action_type="unlock")
+            self.assertTrue(any(u["user_id"] == 990011 for u in web_unlocks))
+
 
 # Backward compatibility alias
 TestDiscordUtilityBot = TestRookieBot

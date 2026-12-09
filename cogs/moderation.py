@@ -27,9 +27,10 @@ class Moderation(commands.Cog):
 
     @tasks.loop(seconds=30.0)
     async def tempban_loop(self):
-        """Poll SQLite for expired temporary bans and unban automatically."""
-        due = await database.get_due_timed_actions(time.time(), action_type="tempban")
-        for item in due:
+        """Poll SQLite for expired temporary bans, timed channel locks, and temporary slowmodes."""
+        now = time.time()
+        due_bans = await database.get_due_timed_actions(now, action_type="tempban")
+        for item in due_bans:
             guild = self.bot.get_guild(item["guild_id"])
             await database.delete_timed_action(item["id"])
             if not guild:
@@ -38,6 +39,38 @@ class Moderation(commands.Cog):
                 await guild.unban(discord.Object(id=item["user_id"]), reason="Temporary ban expired automatically")
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 pass
+
+        due_unlocks = await database.get_due_timed_actions(now, action_type="unlock")
+        for item in due_unlocks:
+            guild = self.bot.get_guild(item["guild_id"])
+            await database.delete_timed_action(item["id"])
+            ch = guild.get_channel(item["user_id"]) if guild else None
+            if not isinstance(ch, discord.TextChannel):
+                continue
+            try:
+                overwrites = ch.overwrites_for(guild.default_role)
+                overwrites.send_messages = None
+                await ch.set_permissions(guild.default_role, overwrite=overwrites, reason="Timed channel lock expired")
+                embed = discord.Embed(
+                    title="🔓 Channel Automatically Unlocked",
+                    description="The scheduled lock duration has expired. Members can send messages again.",
+                    color=discord.Color.green(),
+                    timestamp=discord.utils.utcnow(),
+                )
+                await ch.send(embed=embed)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+        due_slowmodes = await database.get_due_timed_actions(now, action_type="slowmode_reset")
+        for item in due_slowmodes:
+            guild = self.bot.get_guild(item["guild_id"])
+            await database.delete_timed_action(item["id"])
+            ch = guild.get_channel(item["user_id"]) if guild else None
+            if isinstance(ch, discord.TextChannel):
+                try:
+                    await ch.edit(slowmode_delay=0, reason="Temporary slowmode expired")
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
 
     @tempban_loop.before_loop
     async def before_tempban_loop(self):
@@ -515,6 +548,7 @@ class Moderation(commands.Cog):
     @app_commands.describe(
         seconds="Slowmode delay in seconds (0 to disable, up to 21600 / 6 hours)",
         channel="Channel to modify (defaults to current channel)",
+        duration="Optional auto-reset duration (e.g. 10m, 1h) after which slowmode returns to 0s",
     )
     @app_commands.checks.has_permissions(manage_channels=True)
     @app_commands.checks.bot_has_permissions(manage_channels=True)
@@ -523,22 +557,41 @@ class Moderation(commands.Cog):
         interaction: discord.Interaction,
         seconds: app_commands.Range[int, 0, 21600],
         channel: Optional[discord.TextChannel] = None,
+        duration: Optional[str] = None,
     ):
         target_channel = channel or interaction.channel
         if not isinstance(target_channel, discord.TextChannel):
             await interaction.response.send_message("❌ Slowmode can only be applied to text channels.", ephemeral=True)
             return
 
+        reset_note = ""
+        if duration and seconds > 0:
+            dur_sec = parse_time_string(duration)
+            if dur_sec < 30 or dur_sec > 86400 * 7:
+                await interaction.response.send_message("❌ `duration` must be between `30s` and `7d` (e.g. `10m`, `1h`).", ephemeral=True)
+                return
+            expires_at = time.time() + dur_sec
+            await database.add_timed_action(
+                guild_id=interaction.guild.id,
+                user_id=target_channel.id,
+                action_type="slowmode_reset",
+                expires_at=expires_at,
+                moderator_id=interaction.user.id,
+                reason=f"Auto-reset {seconds}s slowmode",
+            )
+            reset_note = f" (auto-resets <t:{int(expires_at)}:R>)"
+
         await target_channel.edit(slowmode_delay=seconds)
         if seconds == 0:
             await interaction.response.send_message(f"✅ Slowmode disabled for {target_channel.mention}.")
         else:
-            await interaction.response.send_message(f"⏱️ Slowmode set to **{seconds}s** for {target_channel.mention}.")
+            await interaction.response.send_message(f"⏱️ Slowmode set to **{seconds}s** for {target_channel.mention}{reset_note}.")
 
     @app_commands.command(name="lock", description="Lock a channel to prevent regular members from sending messages")
     @app_commands.describe(
         channel="Channel to lock (defaults to current channel)",
         reason="Reason for locking the channel",
+        duration="Optional auto-unlock timer (e.g. 15m, 2h, 1d)",
     )
     @app_commands.checks.has_permissions(manage_channels=True)
     @app_commands.checks.bot_has_permissions(manage_channels=True)
@@ -547,25 +600,49 @@ class Moderation(commands.Cog):
         interaction: discord.Interaction,
         channel: Optional[discord.TextChannel] = None,
         reason: Optional[str] = "No reason provided",
+        duration: Optional[str] = None,
     ):
         target_channel = channel or interaction.channel
         if not isinstance(target_channel, discord.TextChannel):
             await interaction.response.send_message("❌ This command must be used in a text channel.", ephemeral=True)
             return
 
+        timer_line = ""
+        expires_at = None
+        if duration:
+            dur_sec = parse_time_string(duration)
+            if dur_sec < 30 or dur_sec > 86400 * 30:
+                await interaction.response.send_message("❌ `duration` must be between `30s` and `30d` (e.g. `15m`, `2h`, `1d`).", ephemeral=True)
+                return
+            expires_at = time.time() + dur_sec
+
         guild = interaction.guild
         overwrites = target_channel.overwrites_for(guild.default_role)
         overwrites.send_messages = False
         await target_channel.set_permissions(guild.default_role, overwrite=overwrites, reason=f"Channel locked by {interaction.user}: {reason}")
 
+        if expires_at is not None:
+            await database.add_timed_action(
+                guild_id=guild.id,
+                user_id=target_channel.id,
+                action_type="unlock",
+                expires_at=expires_at,
+                moderator_id=interaction.user.id,
+                reason=reason or "Timed channel lock",
+            )
+            timer_line = f"\n**Auto-Unlock:** <t:{int(expires_at)}:R>"
+
         embed = discord.Embed(
             title="🔒 Channel Locked",
-            description=f"This channel has been locked by staff.\n**Reason:** {reason}",
+            description=f"This channel has been locked by staff.\n**Reason:** {reason}{timer_line}",
             color=discord.Color.red(),
             timestamp=discord.utils.utcnow(),
         )
         await target_channel.send(embed=embed)
-        await interaction.response.send_message(f"🔒 {target_channel.mention} has been locked.", ephemeral=True)
+        await interaction.response.send_message(
+            f"🔒 {target_channel.mention} has been locked" + (f" (unlocks <t:{int(expires_at)}:R>)." if expires_at else "."),
+            ephemeral=True,
+        )
 
     @app_commands.command(name="unlock", description="Unlock a previously locked channel")
     @app_commands.describe(channel="Channel to unlock (defaults to current channel)")

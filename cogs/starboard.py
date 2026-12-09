@@ -1,3 +1,5 @@
+from typing import Optional
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -16,37 +18,48 @@ class Starboard(commands.Cog):
         default_permissions=discord.Permissions(manage_guild=True),
     )
 
-    @starboard_group.command(name="setup", description="Configure the starboard channel and star threshold")
+    @starboard_group.command(name="setup", description="Configure the starboard channel (auto-creates if omitted)")
     @app_commands.describe(
-        channel="The channel where starred messages will be posted",
+        channel="Channel where starred messages are posted (leave empty to auto-create #starboard)",
         threshold="Minimum stars required to appear on the starboard (default: 3)",
     )
     async def setup_starboard(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel,
+        channel: Optional[discord.TextChannel] = None,
         threshold: app_commands.Range[int, 1, 50] = 3,
     ):
         if not interaction.guild:
             await interaction.response.send_message("This command can only be used in a server.", ephemeral=True)
             return
 
+        from cogs.settings import ensure_text_channel
+
+        target_channel, was_created = await ensure_text_channel(interaction.guild, channel, "starboard")
+        if not target_channel:
+            await interaction.response.send_message(
+                "❌ Missing `Manage Channels` permission to auto-create `#starboard`. Please pick an existing channel.",
+                ephemeral=True,
+            )
+            return
+
         bot_member = interaction.guild.get_member(self.bot.user.id) if self.bot.user else None
         if bot_member:
-            perms = channel.permissions_for(bot_member)
+            perms = target_channel.permissions_for(bot_member)
             if not perms.send_messages or not perms.embed_links:
                 await interaction.response.send_message(
-                    f"⚠️ I don't have permission to send messages or embeds in {channel.mention}.",
+                    f"⚠️ I don't have permission to send messages or embeds in {target_channel.mention}.",
                     ephemeral=True,
                 )
                 return
 
-        await database.set_starboard_settings(interaction.guild.id, channel.id, threshold, 1)
+        await database.set_starboard_settings(interaction.guild.id, target_channel.id, threshold, 1)
+        created_note = " *(auto-created)*" if was_created else ""
 
         embed = discord.Embed(
             title="⭐ Starboard Configured",
             description=(
-                f"• **Channel:** {channel.mention}\n"
+                f"• **Channel:** {target_channel.mention}{created_note}\n"
                 f"• **Star Threshold:** `{threshold}` ⭐\n"
                 f"• **Status:** Active\n\n"
                 f"React to messages with ⭐ to feature them!"

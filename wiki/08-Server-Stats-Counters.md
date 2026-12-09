@@ -8,6 +8,7 @@ Display your server's live member statistics at the very top of your channel sid
    🔊 👥 Total: 154
    🔊 👤 Members: 148
    🔊 🤖 Bots: 6
+   🔊 🕒 8:30 PM IST   (when timezone is provided)
 ```
 *(Members can see these channels, but connecting is locked so nobody can join them as voice calls.)*
 
@@ -27,7 +28,7 @@ Automatically creates the `📊 Server Stats` category and three locked voice ch
 ### 1. Requirements & Overview
 | Property | Value |
 | :--- | :--- |
-| **Command Syntax** | `/serverstats setup` |
+| **Command Syntax** | `/serverstats setup [timezone:<tz>]` |
 | **Who Can Use It** | Members with **Administrator** permission |
 | **Bot Needs** | **Manage Channels** permission |
 | **Where It Works** | Any server text channel |
