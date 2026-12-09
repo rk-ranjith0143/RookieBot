@@ -112,8 +112,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             f"Missing or mismatched cogs: {expected_cogs - loaded_cogs}",
         )
 
-    def test_all_87_slash_commands_registered(self):
-        """Verify all 87 application commands are present in the command tree."""
+    def test_all_89_slash_commands_registered(self):
+        """Verify all 89 application commands are present in the command tree."""
         expected_commands = {
             "8ball",
             "afk",
@@ -128,6 +128,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "botinfo",
             "botservers",
             "buy",
+            "case",
             "clear",
             "clearwarns",
             "coinflip",
@@ -150,6 +151,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "levelrole",
             "license",
             "lock",
+            "modlogs",
             "pay",
             "ping",
             "poll",
@@ -2497,6 +2499,196 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
 
         # Assert responses were sent without errors across all calls
         self.assertTrue(interaction.response.send_message.called or interaction.channel.send.called)
+
+    async def test_user_profiles_and_discord_entitlements(self):
+        """Verify cached leaderboard user profiles, XSS escaping, and Discord Store SKU entitlement sync."""
+        import aiohttp.test_utils
+        import datetime
+        from web.app import RookieWebDashboard
+
+        await database.sync_bot_guilds(
+            [{"guild_id": 445566, "name": "Test Guild", "member_count": 420, "owner_id": 111}]
+        )
+        await database.upsert_user_profiles(
+            [
+                {
+                    "user_id": 31337,
+                    "username": "Alice<XSS>",
+                    "avatar_url": "https://cdn.discordapp.com/avatars/31337/abc123.png?size=64",
+                }
+            ]
+        )
+        pmap = await database.get_user_profiles_map([31337, 99999])
+        self.assertIn(31337, pmap)
+        self.assertNotIn(99999, pmap)
+        self.assertEqual(pmap[31337]["username"], "Alice<XSS>")
+
+        await database.adjust_user_xp(445566, 31337, 250)
+        dash = RookieWebDashboard()
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            lb_resp = await client.get("/leaderboard/445566")
+            self.assertEqual(lb_resp.status, 200)
+            lb_html = await lb_resp.text()
+            self.assertIn("Alice&lt;XSS&gt;", lb_html)
+            self.assertNotIn("Alice<XSS>", lb_html)
+            self.assertIn("https://cdn.discordapp.com/avatars/31337/abc123.png?size=64", lb_html)
+
+        prem_cog = self.bot.get_cog("Premium")
+        ent = MagicMock(spec=discord.Entitlement)
+        ent.guild_id = 445566
+        ent.ends_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30)
+        ent.is_expired = MagicMock(return_value=False)
+
+        await prem_cog.on_entitlement_create(ent)
+        gs_active = await database.get_guild_settings(445566)
+        self.assertEqual(gs_active["is_premium"], 1)
+        self.assertIsNotNone(gs_active["premium_expires_at"])
+
+        await prem_cog.on_entitlement_delete(ent)
+        gs_revoked = await database.get_guild_settings(445566)
+        self.assertEqual(gs_revoked["is_premium"], 0)
+
+    async def test_web_autoroles_levelroles_and_modlogs(self):
+        """Verify Auto-Roles & Level Roles web forms plus unified /modlogs and /case history."""
+        import aiohttp.test_utils
+        from web.app import RookieWebDashboard, SESSION_COOKIE_NAME, sign_payload, _get_config
+
+        cfg = _get_config()
+        token = sign_payload(
+            {
+                "user": {"id": "111", "username": "Owner"},
+                "guilds": [{"id": "445566", "name": "Test Guild", "icon": None}],
+                "csrf": "csrf_tok_456",
+            },
+            cfg["session_secret"],
+        )
+        await database.sync_bot_guilds(
+            [{"guild_id": 445566, "name": "Test Guild", "member_count": 420, "owner_id": 111}]
+        )
+
+        dash = RookieWebDashboard()
+
+        async def _mock_bot_get(path, _cfg, ttl=30.0):
+            if path.endswith("/channels"):
+                return [{"id": "990011", "name": "mod-logs", "type": 0, "position": 0}]
+            if path.endswith("/roles"):
+                return [
+                    {"id": "445566", "name": "@everyone", "managed": False, "position": 0},
+                    {"id": "81001", "name": "Members", "managed": False, "position": 2},
+                    {"id": "81002", "name": "Bots", "managed": False, "position": 1},
+                    {"id": "81003", "name": "Lv10VIP", "managed": False, "position": 3},
+                ]
+            return None
+
+        dash._discord_bot_get = _mock_bot_get
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
+
+            ar_set = await client.post(
+                "/dashboard/445566/autoroles",
+                data={"csrf": "csrf_tok_456", "action": "set", "member_role_id": "81001", "bot_role_id": "81002"},
+                allow_redirects=False,
+            )
+            self.assertEqual(ar_set.status, 302)
+            ar_row = await database.get_autoroles(445566)
+            self.assertEqual(ar_row["member_role_id"], 81001)
+            self.assertEqual(ar_row["bot_role_id"], 81002)
+
+            lr_add = await client.post(
+                "/dashboard/445566/levelroles",
+                data={"csrf": "csrf_tok_456", "action": "add", "level": "10", "role_id": "81003"},
+                allow_redirects=False,
+            )
+            self.assertEqual(lr_add.status, 302)
+            lr_rows = await database.get_level_roles(445566)
+            self.assertTrue(any(r["level"] == 10 and r["role_id"] == 81003 for r in lr_rows))
+
+            dash_page = await client.get("/dashboard/445566")
+            self.assertEqual(dash_page.status, 200)
+            dash_html = await dash_page.text()
+            self.assertIn("Join Auto-Roles", dash_html)
+            self.assertIn("@Lv10VIP", dash_html)
+
+            await client.post(
+                "/dashboard/445566/levelroles",
+                data={"csrf": "csrf_tok_456", "action": "remove", "level": "10"},
+                allow_redirects=False,
+            )
+            self.assertEqual(len(await database.get_level_roles(445566)), 0)
+
+            await client.post(
+                "/dashboard/445566/autoroles",
+                data={"csrf": "csrf_tok_456", "action": "disable"},
+                allow_redirects=False,
+            )
+            self.assertIsNone(await database.get_autoroles(445566))
+
+        # Unified moderation case logging + /modlogs + /case
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 445566
+        guild.name = "Test Guild"
+        guild.owner_id = 111
+        bot_member = MagicMock(spec=discord.Member)
+        bot_member.id = 999000
+        bot_member.top_role = MagicMock()
+        bot_member.top_role.__le__ = MagicMock(return_value=False)
+        bot_member.top_role.__ge__ = MagicMock(return_value=False)
+        guild.me = bot_member
+
+        mod_user = MagicMock(spec=discord.Member)
+        mod_user.id = 111
+        mod_user.top_role = MagicMock()
+        mod_user.top_role.__le__ = MagicMock(return_value=False)
+        mod_user.top_role.__ge__ = MagicMock(return_value=False)
+        mod_user.mention = "<@111>"
+
+        target = MagicMock(spec=discord.Member)
+        target.id = 222333
+        target.name = "TargetUser"
+        target.display_name = "TargetUser"
+        target.mention = "<@222333>"
+        target.display_avatar = MagicMock(url="https://cdn.discordapp.com/embed/avatars/0.png")
+        target.top_role = MagicMock()
+        target.top_role.__le__ = MagicMock(return_value=False)
+        target.top_role.__ge__ = MagicMock(return_value=False)
+        target.send = AsyncMock()
+        target.timeout = AsyncMock()
+        target.kick = AsyncMock()
+        guild.get_member = MagicMock(return_value=target)
+        guild.ban = AsyncMock()
+
+        inter = MagicMock(spec=discord.Interaction)
+        inter.guild = guild
+        inter.user = mod_user
+        inter.response = AsyncMock()
+
+        mod_cog = self.bot.get_cog("Moderation")
+        orig_conn_user = self.bot._connection.user
+        self.bot._connection.user = MagicMock(id=999000)
+        try:
+            await mod_cog.timeout.callback(mod_cog, inter, member=target, duration=5, reason="Spam flood")
+            await mod_cog.kick.callback(mod_cog, inter, member=target, reason="Rule breach")
+            await mod_cog.ban.callback(mod_cog, inter, user=target, reason="Severe abuse")
+        finally:
+            self.bot._connection.user = orig_conn_user
+
+        cases = await database.get_guild_infractions(445566, user_id=222333, limit=10)
+        actions = [c["action_type"] for c in cases]
+        self.assertIn("timeout", actions)
+        self.assertIn("kick", actions)
+        self.assertIn("ban", actions)
+        self.assertEqual(await database.get_user_warning_count(445566, 222333), 0)
+
+        warns_cog = self.bot.get_cog("Warns")
+        inter.response.send_message.reset_mock()
+        await warns_cog.modlogs.callback(warns_cog, inter, member=target, limit=10)
+        modlogs_emb = inter.response.send_message.call_args.kwargs["embed"]
+        self.assertIn("Mod Logs", modlogs_emb.title)
+
+        inter.response.send_message.reset_mock()
+        await warns_cog.case_lookup.callback(warns_cog, inter, case_id=cases[0]["id"])
+        case_emb = inter.response.send_message.call_args.kwargs["embed"]
+        self.assertIn(f"Case #{cases[0]['id']}", case_emb.title)
 
 
 # Backward compatibility alias

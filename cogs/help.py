@@ -67,7 +67,8 @@ class HelpCategorySelect(discord.ui.Select):
                 name="Punishments & Enforcement",
                 value=(
                     "• `/warn [member] [reason]` - Formally warn member with auto-escalation (timeout/kick/ban).\n"
-                    "• `/warnings [member]` - View full warning & infraction log.\n"
+                    "• `/warnings [member]` - View member warning & infraction log.\n"
+                    "• `/modlogs [member] [limit]` & `/case [case_id]` - Inspect unified server mod case history.\n"
                     "• `/delwarn [id]` & `/clearwarns [member]` - Remove or purge infractions.\n"
                     "• `/kick [member] [reason]` - Kick a member from the server.\n"
                     "• `/ban [member] [reason] [delete_days]` - Ban a user with optional message purge.\n"

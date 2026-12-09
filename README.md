@@ -5,7 +5,7 @@ An enterprise-ready, modular, multi-tenant Discord community management and util
 Engineered for 24/7 uptime, server monetization, community engagement, and multi-guild administration with SQLite async persistence and automated unit testing.
 
 > **📚 Official Command Wiki & Support Server:**
-> View complete tutorials for all 138 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
+> View complete tutorials for all 140 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
 
 ---
 
@@ -172,13 +172,14 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 - `/autoresponder list`: View all active automated responses with numeric IDs.
 - `/autoresponder delete [id]`: Delete an automated response trigger.
 
-### 23. ⚠️ Infractions & Warning System (`cogs/warns.py`)
+### 23. ⚠️ Infractions, Warning & Mod Case System (`cogs/warns.py`)
 - `/warn [member] [reason]`: Issue formal warnings with direct message alerts, moderator tags, and SQLite persistence.
 - **Automated Punishment Escalation**:
   - **3 Warnings**: Automatically times out member for 1 hour.
   - **5 Warnings**: Automatically kicks member from server.
   - **7 Warnings**: Automatically bans member from server.
-- `/warnings [member]`: View full infraction history for any member with timestamps and infraction IDs.
+- `/warnings [member]`: View warning history for any member with timestamps and case IDs.
+- `/modlogs [member] [limit]` & `/case [case_id]`: Unified moderation case ledger tracking `/warn`, `/kick`, `/ban`, `/tempban`, `/unban`, and `/timeout` actions with Case IDs.
 - `/delwarn [id]`: Remove a specific infraction by its ID.
 - `/clearwarns [member]`: Purge all warnings for a member.
 - Automatically mirrors warning cards to the designated moderation log channel (`/setlogs`).
@@ -266,7 +267,7 @@ RookieBot/
 │   ├── tickets.py       # Support ticket panels with private channels (/ticketsetup)
 │   ├── utility.py       # /serverinfo, /userinfo, /avatar, /snipe, /editsnipe, !ping, !sync
 │   ├── verification.py  # 1-click verification gate & persistent button (/verifysetup)
-│   └── warns.py         # Infraction tracking & auto-escalation (/warn, /warnings)
+│   └── warns.py         # Unified mod cases, warnings & escalation (/warn, /modlogs, /case)
 ├── web/
 │   ├── __init__.py      # Web Dashboard package
 │   └── app.py           # Discord OAuth2 Web Dashboard & Landing Page
@@ -274,7 +275,7 @@ RookieBot/
 │   └── README.md        # Step-by-step Discord command tutorials (21 modules)
 ├── bot.py               # Main bot launcher and dynamic extension loader
 ├── database.py          # Asynchronous SQLite multi-tenant data layer & licensing
-├── test_bot.py          # Comprehensive 84-test automated test suite
+├── test_bot.py          # Comprehensive 100-test automated test suite
 ├── ORACLE_WEB_SETUP.md  # Free DuckDNS HTTPS + Oracle Cloud Web Dashboard guide
 ├── MONETIZATION.md      # SaaS, Stripe, and B2B Retainer playbook
 ├── Dockerfile           # Optimized production container
@@ -288,16 +289,16 @@ RookieBot/
 
 ## 🧪 Automated Testing
 
-The bot includes an automated unit test suite that validates all 31 Cogs, 87 slash commands, database schema migrations, and UI components without requiring manual testing:
+The bot includes an automated unit test suite that validates all 31 Cogs, 89 slash commands, database schema migrations, and UI components without requiring manual testing:
 
 ```bash
 # Run the test suite
 python test_bot.py -v
 ```
 
-All 96 test cases pass with a 100% success rate:
+All 100 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
-- ✅ 87 Slash commands registered in command tree
+- ✅ 89 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)
 - ✅ AutoMod regex link interception & anti-spam detection
 - ✅ UI views & button custom IDs (Tickets, Roles, Suggestions, Premium, Help, Verification)

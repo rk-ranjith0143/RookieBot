@@ -570,6 +570,17 @@ def init_db_sync():
             """
         )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_profiles (
+                user_id INTEGER PRIMARY KEY,
+                username TEXT NOT NULL,
+                avatar_url TEXT DEFAULT NULL,
+                updated_at REAL DEFAULT 0
+            )
+            """
+        )
+
         conn.commit()
 
 
@@ -1577,6 +1588,26 @@ async def revoke_guild_premium(guild_id: int):
     await asyncio.to_thread(_revoke_guild_premium_sync, guild_id)
 
 
+def _activate_guild_premium_sync(guild_id: int, expires_at: Optional[float] = None):
+    expiry_str = str(expires_at) if expires_at is not None else None
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO guild_settings (guild_id, is_premium, premium_expires_at)
+            VALUES (?, 1, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET
+                is_premium = 1,
+                premium_expires_at = excluded.premium_expires_at
+            """,
+            (int(guild_id), expiry_str),
+        )
+        conn.commit()
+
+
+async def activate_guild_premium(guild_id: int, expires_at: Optional[float] = None):
+    await asyncio.to_thread(_activate_guild_premium_sync, guild_id, expires_at)
+
+
 def _get_guild_premium_details_sync(guild_id: int) -> Dict[str, Any]:
     with _get_connection() as conn:
         cursor = conn.cursor()
@@ -1874,6 +1905,59 @@ def _get_user_infractions_sync(guild_id: int, user_id: int) -> List[Dict[str, An
 
 async def get_user_infractions(guild_id: int, user_id: int) -> List[Dict[str, Any]]:
     return await asyncio.to_thread(_get_user_infractions_sync, guild_id, user_id)
+
+
+def _get_guild_infractions_sync(
+    guild_id: int, user_id: Optional[int] = None, limit: int = 15
+) -> List[Dict[str, Any]]:
+    with _get_connection() as conn:
+        cursor = conn.cursor()
+        if user_id is not None:
+            cursor.execute(
+                """
+                SELECT id, guild_id, user_id, moderator_id, action_type, reason, created_at
+                FROM infractions
+                WHERE guild_id = ? AND user_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (int(guild_id), int(user_id), int(limit)),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT id, guild_id, user_id, moderator_id, action_type, reason, created_at
+                FROM infractions
+                WHERE guild_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (int(guild_id), int(limit)),
+            )
+        return [dict(row) for row in cursor.fetchall()]
+
+
+async def get_guild_infractions(
+    guild_id: int, user_id: Optional[int] = None, limit: int = 15
+) -> List[Dict[str, Any]]:
+    return await asyncio.to_thread(_get_guild_infractions_sync, guild_id, user_id, limit)
+
+
+def _get_infraction_by_id_sync(guild_id: int, infraction_id: int) -> Optional[Dict[str, Any]]:
+    with _get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT id, guild_id, user_id, moderator_id, action_type, reason, created_at
+            FROM infractions
+            WHERE guild_id = ? AND id = ?
+            """,
+            (int(guild_id), int(infraction_id)),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+async def get_infraction_by_id(guild_id: int, infraction_id: int) -> Optional[Dict[str, Any]]:
+    return await asyncio.to_thread(_get_infraction_by_id_sync, guild_id, infraction_id)
 
 
 def _get_user_warning_count_sync(guild_id: int, user_id: int) -> int:
@@ -3661,6 +3745,54 @@ def backup_database_sync(backup_dir: Optional[str] = None, keep: int = 7) -> str
 
 async def backup_database(backup_dir: Optional[str] = None, keep: int = 7) -> str:
     return await asyncio.to_thread(backup_database_sync, backup_dir, keep)
+
+
+# ---------------------------------------------------------------------------
+# Cached Discord User Profiles (For Rich Web Leaderboards)
+# ---------------------------------------------------------------------------
+
+def _upsert_user_profiles_sync(profiles: List[Dict[str, Any]]):
+    if not profiles:
+        return
+    now = time.time()
+    with _get_connection() as conn:
+        for p in profiles:
+            uid = int(p["user_id"])
+            uname = str(p.get("username") or f"User #{uid}")[:64]
+            avatar_url = p.get("avatar_url")
+            conn.execute(
+                """
+                INSERT INTO user_profiles (user_id, username, avatar_url, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    username = excluded.username,
+                    avatar_url = excluded.avatar_url,
+                    updated_at = excluded.updated_at
+                """,
+                (uid, uname, str(avatar_url)[:256] if avatar_url else None, now),
+            )
+        conn.commit()
+
+
+async def upsert_user_profiles(profiles: List[Dict[str, Any]]):
+    await asyncio.to_thread(_upsert_user_profiles_sync, profiles)
+
+
+def _get_user_profiles_map_sync(user_ids: List[int]) -> Dict[int, Dict[str, Any]]:
+    clean_ids = list({int(uid) for uid in user_ids if uid})
+    if not clean_ids:
+        return {}
+    placeholders = ",".join("?" for _ in clean_ids)
+    with _get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT user_id, username, avatar_url FROM user_profiles WHERE user_id IN ({placeholders})",
+            clean_ids,
+        ).fetchall()
+        return {int(r["user_id"]): dict(r) for r in rows}
+
+
+async def get_user_profiles_map(user_ids: List[int]) -> Dict[int, Dict[str, Any]]:
+    return await asyncio.to_thread(_get_user_profiles_map_sync, user_ids)
 
 
 

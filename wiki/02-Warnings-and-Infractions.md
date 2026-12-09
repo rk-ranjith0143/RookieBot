@@ -1,6 +1,6 @@
 # ⚠️ Module 2: Warning & Infraction Tracking System
 
-RookieBot saves every formal warning in its persistent SQLite database and **automatically escalates punishments** when a member accumulates too many warnings.
+RookieBot saves every formal warning—and unified moderation actions (`/kick`, `/ban`, `/tempban`, `/unban`, `/timeout`)—in its persistent SQLite database as numbered Case IDs, and **automatically escalates punishments** when a member accumulates too many warnings.
 
 ### 🔄 Automatic 3 → 5 → 7 Escalation Ladder
 | Total Warnings Reached | Automatic Punishment |
@@ -17,8 +17,10 @@ RookieBot saves every formal warning in its persistent SQLite database and **aut
 ## 📑 Commands in This Guide
 1. [`/warn`](#-warn) — Issue a warning and trigger auto-escalation
 2. [`/warnings`](#-warnings) — View a member's infraction history
-3. [`/delwarn`](#-delwarn) — Delete one specific warning by ID
-4. [`/clearwarns`](#-clearwarns) — Reset all warnings for a member
+3. [`/modlogs`](#-modlogs) — View recent moderation cases across the server or for a user
+4. [`/case`](#-case) — Look up detailed info for a specific Case ID
+5. [`/delwarn`](#-delwarn) — Delete one specific warning by ID
+6. [`/clearwarns`](#-clearwarns) — Reset all warnings for a member
 
 ---
 
@@ -201,3 +203,49 @@ Permanently deletes **all** warnings and infractions recorded for a member in th
 🤖 RookieBot  [APP]  Today at 1:15 PM
 🧹 Cleared 3 warning(s) for @Troublemaker.
 ```
+
+---
+
+## 📚 `/modlogs`
+
+Displays the unified moderation case history (warnings, kicks, bans, tempbans, unbans, and timeouts) across the entire server or filtered to one specific member.
+
+### 1. Requirements & Overview
+| Property | Value |
+| :--- | :--- |
+| **Command Syntax** | `/modlogs [member:<@user>] [limit:<1-25>]` |
+| **Who Can Use It** | Members with **Timeout Members** (`Moderate Members`) permission |
+| **Bot Needs** | `Send Messages`, `Embed Links` |
+| **Where It Works** | Any server text channel |
+| **What Discord Shows** | Ephemeral moderation case ledger |
+
+### 2. Parameters
+* **`member`** *(Optional)*: Filter cases to one specific user (otherwise shows latest server-wide cases).
+* **`limit`** *(Optional)*: How many recent cases to display (`1`–`25`, default `10`).
+
+### 3. Exact Step-by-Step Process in Discord
+1. Type `/modlogs`.
+2. *(Optional)* Pick a `member` and/or `limit`.
+3. Press **`Enter`**.
+
+---
+
+## 🔍 `/case`
+
+Looks up full details for any single moderation Case ID recorded by `/warn`, `/kick`, `/ban`, `/tempban`, `/unban`, or `/timeout`.
+
+### 1. Requirements & Overview
+| Property | Value |
+| :--- | :--- |
+| **Command Syntax** | `/case case_id:<number>` |
+| **Who Can Use It** | Members with **Timeout Members** (`Moderate Members`) permission |
+| **Bot Needs** | `Send Messages`, `Embed Links` |
+| **Where It Works** | Any server text channel |
+| **What Discord Shows** | Ephemeral Case Card (`#Case ID`, Action, Target, Moderator, Timestamp & Reason) |
+
+### 2. Parameters
+* **`case_id`** *(Required)*: The numeric Case ID shown in moderation embeds or `/modlogs` (e.g. `14`).
+
+### 3. Exact Step-by-Step Process in Discord
+1. Type `/case` and enter the **`case_id`**.
+2. Press **`Enter`**.

@@ -6,7 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from database import get_guild_settings, save_bot_telemetry, sync_bot_guilds, update_guild_setting
+from database import get_guild_settings, save_bot_telemetry, sync_bot_guilds, update_guild_setting, upsert_user_profiles
 
 
 class Events(commands.Cog):
@@ -27,20 +27,36 @@ class Events(commands.Cog):
         user_count = sum((g.member_count or 0) for g in self.bot.guilds)
         cmd_count = len(self.bot.tree.get_commands())
         started_at = getattr(self.bot, "started_at", 0.0)
-        guild_rows = [
-            {
-                "guild_id": g.id,
-                "name": g.name,
-                "member_count": g.member_count if g.member_count is not None else len(g.members),
-                "owner_id": g.owner_id or 0,
-                "icon_hash": g.icon.key if g.icon else None,
-                "joined_at": g.me.joined_at.timestamp() if (g.me and g.me.joined_at) else 0.0,
-            }
-            for g in self.bot.guilds
-        ]
+        guild_rows = []
+        profiles = []
+        for g in self.bot.guilds:
+            guild_rows.append(
+                {
+                    "guild_id": g.id,
+                    "name": g.name,
+                    "member_count": g.member_count if g.member_count is not None else len(g.members),
+                    "owner_id": g.owner_id or 0,
+                    "icon_hash": g.icon.key if g.icon else None,
+                    "joined_at": g.me.joined_at.timestamp() if (g.me and g.me.joined_at) else 0.0,
+                }
+            )
+            if len(profiles) < 2000:
+                for m in g.members:
+                    if not m.bot and m.display_name:
+                        profiles.append(
+                            {
+                                "user_id": m.id,
+                                "username": m.display_name,
+                                "avatar_url": m.display_avatar.url if m.display_avatar else None,
+                            }
+                        )
+                    if len(profiles) >= 2000:
+                        break
         try:
             await save_bot_telemetry(guild_count, user_count, cmd_count, started_at)
             await sync_bot_guilds(guild_rows)
+            if profiles:
+                await upsert_user_profiles(profiles)
         except Exception:
             pass
 
@@ -320,6 +336,19 @@ class Events(commands.Cog):
     async def on_member_join(self, member: discord.Member):
         """Greet new members automatically when they join the server."""
         guild = member.guild
+        if not member.bot:
+            try:
+                await upsert_user_profiles(
+                    [
+                        {
+                            "user_id": member.id,
+                            "username": member.display_name,
+                            "avatar_url": member.display_avatar.url if member.display_avatar else None,
+                        }
+                    ]
+                )
+            except Exception:
+                pass
         settings = await get_guild_settings(guild.id)
 
         custom_cid = settings.get("welcome_channel_id")

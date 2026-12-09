@@ -184,6 +184,64 @@ class Warns(commands.Cog):
         count = await database.clear_user_infractions(interaction.guild.id, member.id)
         await interaction.response.send_message(f"🧹 Cleared **{count}** warning(s) for {member.mention}.")
 
+    @app_commands.command(name="modlogs", description="View unified moderation case history across warns, timeouts, kicks & bans")
+    @app_commands.describe(member="Optional member to filter cases by", limit="Number of recent cases to show (1-25)")
+    @app_commands.checks.has_permissions(moderate_members=True)
+    async def modlogs(
+        self,
+        interaction: discord.Interaction,
+        member: Optional[discord.Member] = None,
+        limit: app_commands.Range[int, 1, 25] = 15,
+    ):
+        if not interaction.guild:
+            await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
+            return
+
+        uid = member.id if member else None
+        cases = await database.get_guild_infractions(interaction.guild.id, user_id=uid, limit=limit)
+        if not cases:
+            msg = f"✅ No moderation cases recorded for {member.mention}." if member else "✅ No moderation cases recorded in this server yet."
+            await interaction.response.send_message(msg, ephemeral=True)
+            return
+
+        lines = []
+        for c in cases:
+            ts = f"<t:{int(c['created_at'])}:R>" if c.get("created_at") else "Unknown"
+            lines.append(
+                f"• **`#{c['id']}`** **[{str(c['action_type']).upper()}]** <@{c['user_id']}> — {ts} by <@{c['moderator_id']}>\n"
+                f"  └ *{c['reason']}*"
+            )
+
+        title = f"⚖️ Mod Logs — {member.display_name}" if member else f"⚖️ Server Moderation Cases — {interaction.guild.name}"
+        embed = discord.Embed(title=title, description="\n".join(lines), color=0x5865F2, timestamp=discord.utils.utcnow())
+        embed.set_footer(text=f"Showing {len(cases)} recent case(s) • Use /case <id> for details")
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="case", description="Inspect full details of a specific moderation case ID")
+    @app_commands.describe(case_id="Numeric Case / Infraction ID (e.g. 12)")
+    @app_commands.checks.has_permissions(moderate_members=True)
+    async def case_lookup(self, interaction: discord.Interaction, case_id: int):
+        if not interaction.guild:
+            await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
+            return
+
+        case = await database.get_infraction_by_id(interaction.guild.id, case_id)
+        if not case:
+            await interaction.response.send_message(f"❌ Case `#{case_id}` was not found in this server.", ephemeral=True)
+            return
+
+        embed = discord.Embed(
+            title=f"⚖️ Case #{case['id']} — {str(case['action_type']).upper()}",
+            color=0x5865F2,
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.add_field(name="Target User", value=f"<@{case['user_id']}> (`{case['user_id']}`)", inline=True)
+        embed.add_field(name="Moderator", value=f"<@{case['moderator_id']}> (`{case['moderator_id']}`)", inline=True)
+        if case.get("created_at"):
+            embed.add_field(name="Issued", value=f"<t:{int(case['created_at'])}:f>", inline=True)
+        embed.add_field(name="Reason", value=case.get("reason") or "No reason provided", inline=False)
+        await interaction.response.send_message(embed=embed)
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Warns(bot))

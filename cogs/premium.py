@@ -99,6 +99,29 @@ class Premium(commands.Cog):
         if not self.check_expirations_loop.is_running():
             self.check_expirations_loop.start()
 
+    async def _sync_discord_entitlement(self, entitlement: discord.Entitlement, revoked: bool = False):
+        """Sync native Discord App Directory SKU subscription events into guild_settings."""
+        guild_id = getattr(entitlement, "guild_id", None)
+        if not guild_id:
+            return
+        if revoked or entitlement.is_expired():
+            await database.revoke_guild_premium(int(guild_id))
+        else:
+            ends_at = entitlement.ends_at.timestamp() if getattr(entitlement, "ends_at", None) else None
+            await database.activate_guild_premium(int(guild_id), expires_at=ends_at)
+
+    @commands.Cog.listener()
+    async def on_entitlement_create(self, entitlement: discord.Entitlement):
+        await self._sync_discord_entitlement(entitlement, revoked=False)
+
+    @commands.Cog.listener()
+    async def on_entitlement_update(self, entitlement: discord.Entitlement):
+        await self._sync_discord_entitlement(entitlement, revoked=False)
+
+    @commands.Cog.listener()
+    async def on_entitlement_delete(self, entitlement: discord.Entitlement):
+        await self._sync_discord_entitlement(entitlement, revoked=True)
+
     @tasks.loop(hours=6.0)
     async def check_expirations_loop(self):
         """Periodically audit active subscriptions and expire overdue guilds."""

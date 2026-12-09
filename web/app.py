@@ -37,6 +37,8 @@ _DASHBOARD_ERRORS: Dict[str, str] = {
     "autoresponder_limit": "Auto-responder limit reached (50 max).",
     "missing_schedule_channel": "Please pick a target channel for the schedule.",
     "invalid_schedule": "Interval must be between 1m and 30d and message cannot be empty.",
+    "invalid_autorole": "Please choose at least one valid Member or Bot role.",
+    "invalid_level_role": "Level must be between 1 and 200 and a valid role must be selected.",
 }
 
 _SECURITY_HEADERS: Dict[str, str] = {
@@ -337,7 +339,7 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
 </head>
 <body>
   <nav class="nav">
-    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 87 Commands</span></a>
+    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 89 Commands</span></a>
     <div class="nav-links">
       <a class="btn btn-ghost" href="/commands">Commands</a>
       <a class="btn btn-ghost" href="https://github.com/rk-ranjith0143/RookieBot/wiki" target="_blank" rel="noopener">Wiki</a>
@@ -394,6 +396,8 @@ class RookieWebDashboard:
                 web.post("/dashboard/{guild_id}/starboard", self.dashboard_starboard_post),
                 web.post("/dashboard/{guild_id}/autoresponders", self.dashboard_autoresponders_post),
                 web.post("/dashboard/{guild_id}/schedules", self.dashboard_schedules_post),
+                web.post("/dashboard/{guild_id}/autoroles", self.dashboard_autoroles_post),
+                web.post("/dashboard/{guild_id}/levelroles", self.dashboard_levelroles_post),
             ]
         )
 
@@ -425,6 +429,63 @@ class RookieWebDashboard:
                 self._api_cache[path] = (now, data)
                 return data
             return None
+
+    async def _resolve_user_profiles(
+        self, user_ids: List[Any], cfg: Dict[str, str]
+    ) -> Dict[int, Dict[str, Any]]:
+        """Resolve cached usernames/avatars from SQLite with a bounded Discord API fallback."""
+        unique_ids: List[int] = []
+        seen = set()
+        for raw_uid in user_ids:
+            uid = _parse_guild_id(str(raw_uid)) if raw_uid is not None else None
+            if uid and uid not in seen:
+                seen.add(uid)
+                unique_ids.append(uid)
+        if not unique_ids:
+            return {}
+
+        profiles = await database.get_user_profiles_map(unique_ids)
+        missing = [uid for uid in unique_ids if uid not in profiles][:15]
+        if missing and cfg.get("token") and self.http:
+            fetched: List[Dict[str, Any]] = []
+            for uid in missing:
+                user_data = await self._discord_bot_get(f"/users/{uid:d}", cfg, ttl=300)
+                if not isinstance(user_data, dict):
+                    continue
+                display_name = str(user_data.get("global_name") or user_data.get("username") or "").strip()
+                if not display_name:
+                    continue
+                av_hash = str(user_data.get("avatar") or "").strip()
+                if av_hash:
+                    ext = "gif" if av_hash.startswith("a_") else "png"
+                    avatar_url = f"https://cdn.discordapp.com/avatars/{uid:d}/{av_hash}.{ext}?size=64"
+                else:
+                    avatar_url = f"https://cdn.discordapp.com/embed/avatars/{(uid >> 22) % 6}.png"
+                row = {"user_id": uid, "username": display_name[:100], "avatar_url": avatar_url}
+                fetched.append(row)
+                profiles[uid] = row
+            if fetched:
+                await database.upsert_user_profiles(fetched)
+        return profiles
+
+    def _render_user_chip(
+        self, prefix: str, raw_uid: Any, profiles: Dict[int, Dict[str, Any]]
+    ) -> str:
+        """Render an XSS-safe leaderboard user row chip with cached avatar + username."""
+        uid = _parse_guild_id(str(raw_uid)) if raw_uid is not None else None
+        prof = profiles.get(uid) if uid is not None else None
+        if prof and prof.get("username"):
+            av = str(prof.get("avatar_url") or "")
+            img_html = ""
+            if av.startswith("https://cdn.discordapp.com/"):
+                img_html = (
+                    f'<img src="{_esc(av)}" alt="" width="22" height="22" '
+                    f'style="width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;" />'
+                )
+            label_html = f'{img_html}<strong>{_esc(prof["username"])}</strong>'
+        else:
+            label_html = f'User <code>{_esc(raw_uid)}</code>'
+        return f'<span style="display:inline-flex;align-items:center;gap:8px;">{_esc(prefix)} {label_html}</span>'
 
     async def topgg_webhook(self, request: web.Request) -> web.Response:
         """Receive authenticated Top.gg upvote webhooks and store unclaimed user vote rewards."""
@@ -479,7 +540,7 @@ class RookieWebDashboard:
                 "online": is_online,
                 "guilds": int(telemetry.get("guild_count") or 0),
                 "users": int(telemetry.get("user_count") or 0),
-                "commands": int(telemetry.get("command_count") or 87),
+                "commands": int(telemetry.get("command_count") or 89),
                 "uptime_seconds": uptime_sec,
             }
         )
@@ -540,7 +601,7 @@ class RookieWebDashboard:
                 ("/timeout / /untimeout", "Mute or unmute a member (up to 28 days)"),
                 ("/clear", "Bulk delete up to 100 messages (optional user filter)"),
                 ("/slowmode / /lock / /unlock", "Control channel slowmode or lock channels during raids"),
-                ("/warn / /warnings / /delwarn / /clearwarns", "Track warnings with 3 / 5 / 7 auto-escalation"),
+                ("/warn / /warnings / /delwarn / /clearwarns / /modlogs / /case", "Track warnings (3/5/7 auto-escalation) & full moderation case history"),
                 ("/automod status / toggle / word", "5 protection shields & custom word blacklist"),
                 ("/verifysetup / /verifystatus / /verifyremove", "1-click green Verify button gate"),
             ]),
@@ -591,7 +652,7 @@ class RookieWebDashboard:
 
         body = f"""
         <h2 style="margin-top:0;">📚 RookieBot Command Directory</h2>
-        <p class="muted" style="margin-bottom:16px;">All <strong>87 slash commands</strong> and prefix commands (<strong>138</strong> total workflows).</p>
+        <p class="muted" style="margin-bottom:16px;">All <strong>89 slash commands</strong> and prefix commands (<strong>140</strong> total workflows).</p>
         <input id="cmdFilter" type="text" placeholder="Search commands (e.g. tempban, reactionrole, slots, counting)..." oninput="filterCmds(this.value)" />
         {"".join(cards_html)}
         <script>
@@ -613,7 +674,7 @@ class RookieWebDashboard:
         telemetry = await database.get_bot_telemetry()
         guild_str = f"{telemetry['guild_count']:,}" if telemetry and telemetry.get("guild_count") else "Live"
         user_str = f"{telemetry['user_count']:,}" if telemetry and telemetry.get("user_count") else "Active"
-        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "87"
+        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "89"
         is_recent = bool(telemetry and (time.time() - float(telemetry.get("updated_at", 0)) < 900))
         status_pill = '<span class="pill pill-green">🟢 Bot Online 24/7</span>' if is_recent else '<span class="pill pill-muted">⚡ Ready</span>'
         dash_cta = (
@@ -691,6 +752,12 @@ class RookieWebDashboard:
         top_cnt = await database.get_counting_leaderboard(gid, limit=10)
         top_inv = await database.get_invite_leaderboard(gid, limit=10)
         counting_cfg = await database.get_counting_settings(gid)
+        all_uids = [
+            item.get("user_id") or item.get("inviter_id")
+            for group in (top_xp, top_eco, top_cnt, top_inv)
+            for item in group
+        ]
+        profiles = await self._resolve_user_profiles(all_uids, cfg)
 
         def _rows(items: List[Dict[str, Any]], fmt_right, empty_msg: str) -> str:
             if not items:
@@ -699,7 +766,8 @@ class RookieWebDashboard:
             for idx, item in enumerate(items, start=1):
                 medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(idx, f"#{idx}")
                 uid = item.get("user_id") or item.get("inviter_id")
-                out.append(f'<div class="toggle-row"><span>{medal} User <code>{_esc(uid)}</code></span><strong>{fmt_right(item)}</strong></div>')
+                user_chip = self._render_user_chip(medal, uid, profiles)
+                out.append(f'<div class="toggle-row">{user_chip}<strong>{fmt_right(item)}</strong></div>')
             return "".join(out)
 
         xp_html = _rows(top_xp, lambda r: f"Lv {r['level']} ({r['xp']:,} XP)", "No XP earned yet.")
@@ -1017,14 +1085,27 @@ class RookieWebDashboard:
         bad_words = await database.get_bad_words(gid)
         schedules = await database.get_guild_scheduled_messages(gid)
         reaction_roles = await database.get_reaction_roles_by_guild(gid)
+        autoroles = await database.get_autoroles(gid)
+        level_roles = await database.get_level_roles(gid)
         top_xp = await database.get_top_leaderboard(gid, limit=5)
         top_eco = await database.get_top_balances(gid, limit=5)
+        profiles = await self._resolve_user_profiles(
+            [r.get("user_id") for r in top_xp] + [r.get("user_id") for r in top_eco],
+            cfg,
+        )
 
         channels_raw = await self._discord_bot_get(f"/guilds/{gid:d}/channels", cfg) or []
         text_channels = sorted(
             [c for c in channels_raw if c.get("type") in (0, 5)],
             key=lambda c: c.get("position", 0),
         )
+        roles_raw = await self._discord_bot_get(f"/guilds/{gid:d}/roles", cfg) or []
+        assignable_roles = sorted(
+            [r for r in roles_raw if str(r.get("id")) != str(gid) and not r.get("managed")],
+            key=lambda r: int(r.get("position", 0)),
+            reverse=True,
+        )
+        role_name_map = {str(r["id"]): str(r.get("name", r["id"])) for r in roles_raw if r.get("id")}
 
         def _channel_options(selected_id: Optional[int]) -> str:
             opts = ['<option value="">-- Not Set --</option>']
@@ -1037,6 +1118,19 @@ class RookieWebDashboard:
                 opts.append(f'<option value="{_esc(cid)}"{sel}>#{_esc(ch.get("name", cid))}</option>')
             if selected_id and not found:
                 opts.append(f'<option value="{int(selected_id)}" selected>Channel #{int(selected_id)}</option>')
+            return "\n".join(opts)
+
+        def _role_options(selected_id: Optional[int]) -> str:
+            opts = ['<option value="">-- Not Set --</option>']
+            found = False
+            for role in assignable_roles:
+                rid = str(role["id"])
+                sel = " selected" if selected_id and str(selected_id) == rid else ""
+                if sel:
+                    found = True
+                opts.append(f'<option value="{_esc(rid)}"{sel}>@{_esc(role.get("name", rid))}</option>')
+            if selected_id and not found:
+                opts.append(f'<option value="{int(selected_id)}" selected>Role #{int(selected_id)}</option>')
             return "\n".join(opts)
 
         saved_banner = '<div class="alert">✅ Settings saved to RookieBot SQLite database! Changes take effect immediately.</div>' if request.query.get("saved") == "1" else ""
@@ -1079,14 +1173,26 @@ class RookieWebDashboard:
         ) or '<p class="muted">No recurring announcements scheduled yet.</p>'
 
         xp_rows = "".join(
-            f'<div class="toggle-row"><span>#{i + 1} User <code>{int(r["user_id"])}</code></span><strong>Lv {int(r["level"])} ({int(r["xp"])} XP)</strong></div>'
+            f'<div class="toggle-row">{self._render_user_chip(f"#{i + 1}", r["user_id"], profiles)}<strong>Lv {int(r["level"])} ({int(r["xp"])} XP)</strong></div>'
             for i, r in enumerate(top_xp)
         ) or '<p class="muted">No XP recorded yet.</p>'
 
         eco_rows = "".join(
-            f'<div class="toggle-row"><span>#{i + 1} User <code>{int(r["user_id"])}</code></span><strong>🪙 {int(r["balance"])}</strong></div>'
+            f'<div class="toggle-row">{self._render_user_chip(f"#{i + 1}", r["user_id"], profiles)}<strong>🪙 {int(r["balance"])}</strong></div>'
             for i, r in enumerate(top_eco)
         ) or '<p class="muted">No economy balances recorded yet.</p>'
+
+        level_role_rows = "".join(
+            f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
+            f'<div><strong>Level {int(lr["level"])}</strong> &rarr; '
+            f'<span class="pill pill-muted">@{_esc(role_name_map.get(str(lr["role_id"]), f"Role #{int(lr['role_id'])}"))}</span></div>'
+            f'<form method="post" action="/dashboard/{gid:d}/levelroles">'
+            f'<input type="hidden" name="csrf" value="{csrf}" />'
+            f'<input type="hidden" name="action" value="remove" />'
+            f'<input type="hidden" name="level" value="{int(lr["level"])}" />'
+            f'<button type="submit" class="btn btn-danger">Remove</button></form></div>'
+            for lr in level_roles
+        ) or '<p class="muted">No level milestone role rewards configured yet.</p>'
 
         ar_rows = "".join(
             f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
@@ -1234,6 +1340,36 @@ class RookieWebDashboard:
         </div>
 
         <div class="grid">
+          <div class="card">
+            <h3>🎭 Join Auto-Roles</h3>
+            <form method="post" action="/dashboard/{gid:d}/autoroles">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <input type="hidden" name="action" value="set" />
+              <label for="autorole_member_id">Member Join Role</label>
+              <select id="autorole_member_id" name="member_role_id">{_role_options(autoroles.get('member_role_id') if autoroles else None)}</select>
+              <label for="autorole_bot_id">Bot Join Role (Optional)</label>
+              <select id="autorole_bot_id" name="bot_role_id">{_role_options(autoroles.get('bot_role_id') if autoroles else None)}</select>
+              <button type="submit" class="btn btn-primary">Save Auto-Roles</button>
+            </form>
+            {f'<form method="post" action="/dashboard/{gid:d}/autoroles" style="margin-top:10px;"><input type="hidden" name="csrf" value="{csrf}" /><input type="hidden" name="action" value="disable" /><button type="submit" class="btn btn-danger">Clear Auto-Roles</button></form>' if (autoroles and (autoroles.get('member_role_id') or autoroles.get('bot_role_id'))) else ''}
+          </div>
+
+          <div class="card">
+            <h3>🏅 Level Role Rewards</h3>
+            {level_role_rows}
+            <form method="post" action="/dashboard/{gid:d}/levelroles" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <input type="hidden" name="action" value="add" />
+              <label for="lr_level">Target Level (1–200)</label>
+              <input id="lr_level" type="number" name="level" min="1" max="200" placeholder="10" required />
+              <label for="lr_role_id">Reward Role</label>
+              <select id="lr_role_id" name="role_id" required>{_role_options(None)}</select>
+              <button type="submit" class="btn btn-primary">➕ Save Level Reward</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="grid">
           <div class="card"><h3>📈 Top 5 Server XP</h3>{xp_rows}</div>
           <div class="card"><h3>🪙 Top 5 Richest Wallets</h3>{eco_rows}</div>
         </div>
@@ -1374,7 +1510,41 @@ class RookieWebDashboard:
             sid = _parse_guild_id(str(form.get("schedule_id", "")).strip())
             if sid is not None:
                 await database.delete_scheduled_message(gid, sid)
-        raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+
+    async def dashboard_autoroles_post(self, request: web.Request) -> web.Response:
+        """Save or clear join auto-roles from the web dashboard."""
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+        action = str(form.get("action", "")).strip()
+        if action == "disable":
+            await database.remove_autoroles(gid)
+            raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+        member_role_id = _parse_guild_id(str(form.get("member_role_id", "")).strip())
+        bot_role_id = _parse_guild_id(str(form.get("bot_role_id", "")).strip())
+        if member_role_id is None and bot_role_id is None:
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_autorole")
+        await database.set_autoroles(gid, member_role_id=member_role_id, bot_role_id=bot_role_id)
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+
+    async def dashboard_levelroles_post(self, request: web.Request) -> web.Response:
+        """Add or remove level milestone role rewards from the web dashboard."""
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+        action = str(form.get("action", "")).strip()
+        try:
+            level = int(str(form.get("level", "")).strip())
+        except ValueError:
+            level = -1
+        if action == "remove":
+            if 1 <= level <= 200:
+                await database.remove_level_role(gid, level)
+            raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+        role_id = _parse_guild_id(str(form.get("role_id", "")).strip())
+        if not (1 <= level <= 200) or role_id is None:
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_level_role")
+        await database.add_level_role(gid, level, role_id)
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
 
 
 def create_app() -> web.Application:

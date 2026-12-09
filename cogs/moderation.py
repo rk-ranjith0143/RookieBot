@@ -87,6 +87,13 @@ class Moderation(commands.Cog):
 
         audit_reason = f"Kicked by {interaction.user} (ID: {interaction.user.id}): {reason}"
         await member.kick(reason=audit_reason)
+        case_id = await database.add_infraction(
+            guild_id=guild.id,
+            user_id=member.id,
+            moderator_id=interaction.user.id,
+            action_type="kick",
+            reason=reason or "No reason provided",
+        )
 
         embed = discord.Embed(
             title="👢 Member Kicked",
@@ -95,6 +102,7 @@ class Moderation(commands.Cog):
         )
         embed.add_field(name="Member", value=f"{member.mention} (`{member}`)", inline=False)
         embed.add_field(name="Moderator", value=interaction.user.mention, inline=True)
+        embed.add_field(name="Case ID", value=f"`#{case_id}`", inline=True)
         embed.add_field(name="Reason", value=reason, inline=False)
         embed.set_thumbnail(url=member.display_avatar.url)
 
@@ -157,6 +165,13 @@ class Moderation(commands.Cog):
 
         audit_reason = f"Banned by {interaction.user} (ID: {interaction.user.id}): {reason}"
         await guild.ban(user, reason=audit_reason, delete_message_days=delete_days)
+        case_id = await database.add_infraction(
+            guild_id=guild.id,
+            user_id=user.id,
+            moderator_id=interaction.user.id,
+            action_type="ban",
+            reason=reason or "No reason provided",
+        )
 
         embed = discord.Embed(
             title="🔨 Member Banned",
@@ -165,6 +180,7 @@ class Moderation(commands.Cog):
         )
         embed.add_field(name="User", value=f"{user.mention} (`{user}` - `{user.id}`)", inline=False)
         embed.add_field(name="Moderator", value=interaction.user.mention, inline=True)
+        embed.add_field(name="Case ID", value=f"`#{case_id}`", inline=True)
         embed.add_field(name="Deleted Messages", value=f"{delete_days} day(s)", inline=True)
         embed.add_field(name="Reason", value=reason, inline=False)
         embed.set_thumbnail(url=user.display_avatar.url)
@@ -238,6 +254,13 @@ class Moderation(commands.Cog):
             moderator_id=interaction.user.id,
             reason=reason or "No reason provided",
         )
+        case_id = await database.add_infraction(
+            guild_id=guild.id,
+            user_id=user.id,
+            moderator_id=interaction.user.id,
+            action_type="tempban",
+            reason=f"[{duration}] {reason or 'No reason provided'}",
+        )
 
         embed = discord.Embed(
             title="⏳ Member Temporarily Banned",
@@ -248,6 +271,7 @@ class Moderation(commands.Cog):
         embed.add_field(name="Duration", value=f"`{duration}`", inline=True)
         embed.add_field(name="Unbans", value=f"<t:{int(expires_at)}:R> (<t:{int(expires_at)}:f>)", inline=True)
         embed.add_field(name="Moderator", value=interaction.user.mention, inline=True)
+        embed.add_field(name="Case ID", value=f"`#{case_id}`", inline=True)
         embed.add_field(name="Reason", value=reason, inline=False)
         embed.set_thumbnail(url=user.display_avatar.url)
 
@@ -295,6 +319,13 @@ class Moderation(commands.Cog):
         banned_user = ban_entry.user
         audit_reason = f"Unbanned by {interaction.user} (ID: {interaction.user.id}): {reason}"
         await guild.unban(banned_user, reason=audit_reason)
+        await database.add_infraction(
+            guild_id=guild.id,
+            user_id=banned_user.id,
+            moderator_id=interaction.user.id,
+            action_type="unban",
+            reason=reason or "Unbanned by moderator",
+        )
 
         embed = discord.Embed(
             title="🕊️ User Unbanned",
@@ -357,6 +388,13 @@ class Moderation(commands.Cog):
         delta = datetime.timedelta(minutes=duration)
         audit_reason = f"Timed out by {interaction.user} (ID: {interaction.user.id}) for {duration}m: {reason}"
         await member.timeout(delta, reason=audit_reason)
+        case_id = await database.add_infraction(
+            guild_id=guild.id,
+            user_id=member.id,
+            moderator_id=interaction.user.id,
+            action_type="timeout",
+            reason=f"[{duration}m] {reason or 'No reason provided'}",
+        )
 
         if duration >= 1440:
             duration_str = f"{duration // 1440} day(s) {((duration % 1440) // 60)} hour(s)"
@@ -380,6 +418,7 @@ class Moderation(commands.Cog):
         embed.add_field(name="Member", value=f"{member.mention} (`{member}`)", inline=False)
         embed.add_field(name="Duration", value=duration_str, inline=True)
         embed.add_field(name="Moderator", value=interaction.user.mention, inline=True)
+        embed.add_field(name="Case ID", value=f"`#{case_id}`", inline=True)
         embed.add_field(name="Reason", value=reason, inline=False)
         embed.set_thumbnail(url=member.display_avatar.url)
 
