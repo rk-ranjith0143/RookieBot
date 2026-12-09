@@ -1182,6 +1182,14 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
             from unittest.mock import patch
 
+            auth_home = await client.get("/")
+            self.assertEqual(auth_home.status, 200)
+            self.assertIn('href="/dashboard">⚙️ Open Web Dashboard', await auth_home.text())
+
+            auth_login = await client.get("/login", allow_redirects=False)
+            self.assertEqual(auth_login.status, 302)
+            self.assertEqual(auth_login.headers.get("Location"), "/dashboard")
+
             with patch.dict(os.environ, {"BOT_OWNER_ID": "999999"}, clear=False):
                 dash_list = await client.get("/dashboard")
                 self.assertEqual(dash_list.status, 200)

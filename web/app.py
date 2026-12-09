@@ -616,6 +616,11 @@ class RookieWebDashboard:
         cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "87"
         is_recent = bool(telemetry and (time.time() - float(telemetry.get("updated_at", 0)) < 900))
         status_pill = '<span class="pill pill-green">🟢 Bot Online 24/7</span>' if is_recent else '<span class="pill pill-muted">⚡ Ready</span>'
+        dash_cta = (
+            '<a class="btn btn-primary" href="/dashboard">⚙️ Open Web Dashboard</a>'
+            if (session and session.get("user"))
+            else '<a class="btn btn-primary" href="/login">⚙️ Open Web Dashboard</a>'
+        )
 
         body = f"""
         <section class="hero">
@@ -626,7 +631,7 @@ class RookieWebDashboard:
             Chat & Voice XP, Economy, Counting & Scheduled Announcements from Discord or your browser.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="/login">⚙️ Open Web Dashboard</a>
+            {dash_cta}
             <a class="btn btn-secondary" href="/invite" target="_blank" rel="noopener">➕ Invite RookieBot</a>
             <a class="btn btn-secondary" href="/support" target="_blank" rel="noopener">💬 Support Server</a>
             <a class="btn btn-gold" href="{store_href}" target="_blank" rel="noopener">⭐ Premium ({price})</a>
@@ -729,6 +734,8 @@ class RookieWebDashboard:
 
     async def login(self, request: web.Request) -> web.Response:
         cfg = _get_config()
+        if self._get_session(request, cfg):
+            raise web.HTTPFound("/dashboard")
         if not cfg["client_secret"]:
             body = """
             <div class="alert alert-warn">
