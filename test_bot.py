@@ -1,6 +1,6 @@
 """Automated Test Suite for RookieBot.
 
-Validates all 31 Cogs, 86 Slash Commands, Database Operations, Web Dashboard,
+Validates all 31 Cogs, 87 Slash Commands, Database Operations, Web Dashboard,
 Auto-Mod Regex, UI Modals/Buttons/Views, Gamification, and Monetization.
 """
 
@@ -112,8 +112,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             f"Missing or mismatched cogs: {expected_cogs - loaded_cogs}",
         )
 
-    def test_all_86_slash_commands_registered(self):
-        """Verify all 86 application commands are present in the command tree."""
+    def test_all_87_slash_commands_registered(self):
+        """Verify all 87 application commands are present in the command tree."""
         expected_commands = {
             "8ball",
             "afk",
@@ -126,6 +126,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "ban",
             "birthday",
             "botinfo",
+            "botservers",
             "buy",
             "clear",
             "clearwarns",
@@ -1120,8 +1121,11 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         await database.save_bot_telemetry(
             guild_count=12,
             user_count=3450,
-            command_count=82,
+            command_count=87,
             started_at=1000.0,
+        )
+        await database.sync_bot_guilds(
+            [{"guild_id": 445566, "name": "Test Guild", "member_count": 420, "owner_id": 111}]
         )
 
         dash = RookieWebDashboard()
@@ -1176,6 +1180,26 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(discord_resp.headers.get("Location"), "https://discord.gg/BTsTUhSspt")
 
             client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
+            from unittest.mock import patch
+
+            with patch.dict(os.environ, {"BOT_OWNER_ID": "999999"}, clear=False):
+                dash_list = await client.get("/dashboard")
+                self.assertEqual(dash_list.status, 200)
+                self.assertIn("Bot Installed", await dash_list.text())
+                admin_denied = await client.get("/admin/servers")
+                self.assertEqual(admin_denied.status, 403)
+
+            with patch.dict(os.environ, {"BOT_OWNER_ID": "111"}, clear=False):
+                admin_ok = await client.get("/admin/servers?q=445566")
+                self.assertEqual(admin_ok.status, 200)
+                admin_html = await admin_ok.text()
+                self.assertIn("Installed:", admin_html)
+                self.assertIn("Test Guild", admin_html)
+
+                admin_miss = await client.get("/admin/servers?q=999888")
+                self.assertEqual(admin_miss.status, 200)
+                self.assertIn("Not Installed:", await admin_miss.text())
+
             guild_resp = await client.get("/dashboard/445566?err=%3Cscript%3Ealert(1)%3C/script%3E")
             self.assertEqual(guild_resp.status, 200)
             self.assertEqual(guild_resp.headers.get("X-Content-Type-Options"), "nosniff")
@@ -1374,6 +1398,47 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(received), 2)
         self.assertEqual(received[1][0], "Bearer test_topgg_token")
         self.assertIn("server_count", received[1][1])
+
+    async def test_bot_installed_guilds_sync_and_command(self):
+        """Verify bot_guilds SQLite sync/pruning and /botservers owner command."""
+        from unittest.mock import patch
+
+        await database.sync_bot_guilds(
+            [
+                {"guild_id": 1001, "name": "Alpha Guild", "member_count": 250, "owner_id": 111},
+                {"guild_id": 1002, "name": "Beta Guild", "member_count": 75, "owner_id": 222},
+            ]
+        )
+        rows = await database.get_bot_guilds()
+        self.assertEqual([r["guild_id"] for r in rows], [1001, 1002])
+
+        # Pruning removed guild
+        await database.sync_bot_guilds(
+            [{"guild_id": 1001, "name": "Alpha Renamed", "member_count": 300, "owner_id": 111}]
+        )
+        self.assertIsNone(await database.get_bot_guild(1002))
+        alpha = await database.get_bot_guild(1001)
+        self.assertEqual(alpha["name"], "Alpha Renamed")
+
+        util = self.bot.get_cog("Utility")
+        inter = MagicMock(spec=discord.Interaction)
+        inter.user = MagicMock(spec=discord.Member)
+        inter.user.id = 111
+        inter.user.guild_permissions = discord.Permissions.none()
+        inter.response = AsyncMock()
+
+        with patch.dict(os.environ, {"BOT_OWNER_ID": "999"}, clear=False):
+            await util.botservers.callback(util, inter, search=None)
+            self.assertIn("restricted", inter.response.send_message.call_args.args[0])
+
+        inter.response.send_message.reset_mock()
+        with patch.dict(os.environ, {"BOT_OWNER_ID": "111"}, clear=False):
+            await util.botservers.callback(util, inter, search="1001")
+            emb = inter.response.send_message.call_args.kwargs["embed"]
+            self.assertIn("Alpha Renamed", emb.title)
+
+            await util.botservers.callback(util, inter, search="99999")
+            self.assertIn("Not Installed", inter.response.send_message.call_args.args[0])
 
     # -----------------------------------------------------------------------
     # 4. UI Components, Colors, and Views

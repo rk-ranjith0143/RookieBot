@@ -20,9 +20,10 @@ All everyday server utilities, profile lookup cards, interactive announcement em
 13. [`/ping`](#-ping) — Check bot WebSocket latency and uptime
 14. [`/botinfo`](#-botinfo) — View live bot stats, version info, and quick links
 15. [`/vote`](#-vote) — Support RookieBot with direct Top.gg, DiscordBotList & App Directory vote links
-16. [`!help`](#-help-prefix-command) — Open interactive help menu via `!` prefix
-17. [`!ping`](#-ping-prefix-command) — Check bot latency in milliseconds
-18. [`!sync`](#-sync-prefix-command) — Force-sync slash commands *(Admin)*
+16. [`/botservers`](#-botservers) — Inspect all installed servers or check a Server ID *(Bot Owner)*
+17. [`!help`](#-help-prefix-command) — Open interactive help menu via `!` prefix
+18. [`!ping`](#-ping-prefix-command) — Check bot latency in milliseconds
+19. [`!sync`](#-sync-prefix-command) — Force-sync slash commands *(Admin)*
 
 ---
 
@@ -282,6 +283,15 @@ Support RookieBot by upvoting on bot directories! Displays live server count and
 
 * **Usage:** `/vote`
 * **Access:** Everyone
+
+---
+
+## 🖥️ `/botservers`
+
+Check which Discord servers RookieBot is currently installed in (sorted by member count with pagination), or pass `search` (a Server ID or partial name) to immediately verify whether RookieBot is installed in a specific server and inspect its member count, owner, and Premium status.
+
+* **Usage:** `/botservers [search:<name_or_server_id>]`
+* **Access:** Bot Owner (`BOT_OWNER_ID` / Application Owner) only
 
 ---
 

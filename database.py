@@ -542,6 +542,20 @@ def init_db_sync():
             """
         )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS bot_guilds (
+                guild_id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                member_count INTEGER DEFAULT 0,
+                owner_id INTEGER DEFAULT 0,
+                icon_hash TEXT DEFAULT NULL,
+                joined_at REAL DEFAULT 0,
+                updated_at REAL DEFAULT 0
+            )
+            """
+        )
+
         conn.commit()
 
 
@@ -3400,6 +3414,92 @@ def _get_bot_telemetry_sync() -> Optional[Dict[str, Any]]:
 
 async def get_bot_telemetry() -> Optional[Dict[str, Any]]:
     return await asyncio.to_thread(_get_bot_telemetry_sync)
+
+
+def _sync_bot_guilds_sync(guilds: List[Dict[str, Any]]):
+    now = time.time()
+    with _get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        active_ids = [int(g["guild_id"]) for g in guilds]
+        if active_ids:
+            placeholders = ",".join("?" for _ in active_ids)
+            conn.execute(f"DELETE FROM bot_guilds WHERE guild_id NOT IN ({placeholders})", active_ids)
+        else:
+            conn.execute("DELETE FROM bot_guilds")
+
+        for g in guilds:
+            conn.execute(
+                """
+                INSERT INTO bot_guilds (guild_id, name, member_count, owner_id, icon_hash, joined_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    name = excluded.name,
+                    member_count = excluded.member_count,
+                    owner_id = excluded.owner_id,
+                    icon_hash = excluded.icon_hash,
+                    joined_at = CASE WHEN bot_guilds.joined_at > 0 THEN bot_guilds.joined_at ELSE excluded.joined_at END,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    int(g["guild_id"]),
+                    str(g.get("name") or "Unnamed Server")[:120],
+                    int(g.get("member_count") or 0),
+                    int(g.get("owner_id") or 0),
+                    g.get("icon_hash"),
+                    float(g.get("joined_at") or now),
+                    now,
+                ),
+            )
+        conn.commit()
+
+
+async def sync_bot_guilds(guilds: List[Dict[str, Any]]):
+    await asyncio.to_thread(_sync_bot_guilds_sync, guilds)
+
+
+def _get_bot_guilds_sync(search: Optional[str] = None) -> List[Dict[str, Any]]:
+    with _get_connection() as conn:
+        cursor = conn.cursor()
+        base_sql = """
+            SELECT bg.*, COALESCE(gs.is_premium, 0) AS is_premium
+            FROM bot_guilds bg
+            LEFT JOIN guild_settings gs ON gs.guild_id = bg.guild_id
+        """
+        if search and search.strip():
+            term = search.strip()
+            like = f"%{term}%"
+            cursor.execute(
+                base_sql
+                + " WHERE bg.name LIKE ? OR CAST(bg.guild_id AS TEXT) = ? ORDER BY bg.member_count DESC, bg.name ASC",
+                (like, term),
+            )
+        else:
+            cursor.execute(base_sql + " ORDER BY bg.member_count DESC, bg.name ASC")
+        return [dict(row) for row in cursor.fetchall()]
+
+
+async def get_bot_guilds(search: Optional[str] = None) -> List[Dict[str, Any]]:
+    return await asyncio.to_thread(_get_bot_guilds_sync, search)
+
+
+def _get_bot_guild_sync(guild_id: int) -> Optional[Dict[str, Any]]:
+    with _get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT bg.*, COALESCE(gs.is_premium, 0) AS is_premium
+            FROM bot_guilds bg
+            LEFT JOIN guild_settings gs ON gs.guild_id = bg.guild_id
+            WHERE bg.guild_id = ?
+            """,
+            (guild_id,),
+        )
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+
+async def get_bot_guild(guild_id: int) -> Optional[Dict[str, Any]]:
+    return await asyncio.to_thread(_get_bot_guild_sync, guild_id)
 
 
 

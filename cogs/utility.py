@@ -4,11 +4,77 @@ import os
 import platform
 import random
 import time
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import discord
 from discord import app_commands, ui
 from discord.ext import commands
+
+import database
+
+
+class BotServersPaginationView(ui.View):
+    """Interactive Prev/Next pager for viewing all servers RookieBot is installed in."""
+
+    def __init__(self, author_id: int, entries: List[Dict], query_label: str = ""):
+        super().__init__(timeout=180)
+        self.author_id = author_id
+        self.entries = entries
+        self.query_label = query_label
+        self.page = 0
+        self.per_page = 10
+        self.total_pages = max(1, (len(entries) + self.per_page - 1) // self.per_page)
+        self._sync_buttons()
+
+    def _sync_buttons(self):
+        self.prev_btn.disabled = self.page <= 0
+        self.next_btn.disabled = self.page >= self.total_pages - 1
+
+    def build_embed(self) -> discord.Embed:
+        start = self.page * self.per_page
+        chunk = self.entries[start:start + self.per_page]
+        total_members = sum(e.get("member_count", 0) for e in self.entries)
+        title = "🖥️ RookieBot — Installed Servers"
+        if self.query_label:
+            title += f" (Filter: {self.query_label[:30]})"
+        lines = []
+        for idx, item in enumerate(chunk, start=start + 1):
+            prem = " ⭐" if item.get("is_premium") else ""
+            owner_txt = f"<@{item['owner_id']}>" if item.get("owner_id") else "Unknown"
+            lines.append(
+                f"**{idx}. {item['name']}**{prem}\n"
+                f"ID: `{item['guild_id']}` • 👥 `{item.get('member_count', 0):,}` • Owner: {owner_txt}"
+            )
+        embed = discord.Embed(
+            title=title,
+            description="\n\n".join(lines) if lines else "No matching installed servers found.",
+            color=0x5865F2,
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.set_footer(
+            text=f"Page {self.page + 1}/{self.total_pages} • {len(self.entries)} server(s) • {total_members:,} total members"
+        )
+        return embed
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("❌ Only the user who ran `/botservers` can paginate.", ephemeral=True)
+            return False
+        return True
+
+    @ui.button(label="◀️ Previous", style=discord.ButtonStyle.secondary)
+    async def prev_btn(self, interaction: discord.Interaction, button: ui.Button):
+        if self.page > 0:
+            self.page -= 1
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    @ui.button(label="Next ▶️", style=discord.ButtonStyle.secondary)
+    async def next_btn(self, interaction: discord.Interaction, button: ui.Button):
+        if self.page < self.total_pages - 1:
+            self.page += 1
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
 class Utility(commands.Cog):
@@ -460,6 +526,91 @@ class Utility(commands.Cog):
             view.add_item(ui.Button(label="Support Server", style=discord.ButtonStyle.link, url=urls["support"], emoji="💬"))
         view.add_item(ui.Button(label="Invite Bot", style=discord.ButtonStyle.link, url=urls["invite"], emoji="➕"))
         await interaction.response.send_message(embed=embed, view=view)
+
+    async def _is_bot_owner(self, interaction: discord.Interaction) -> bool:
+        """Restrict global server inspection to the Bot Owner / Developer Team."""
+        owner_id_env = os.getenv("BOT_OWNER_ID", "").strip()
+        if owner_id_env and str(interaction.user.id) == owner_id_env:
+            return True
+        if self.bot.owner_id and interaction.user.id == self.bot.owner_id:
+            return True
+        if self.bot.owner_ids and interaction.user.id in self.bot.owner_ids:
+            return True
+        if self.bot.user is not None:
+            try:
+                if await self.bot.is_owner(interaction.user):
+                    return True
+            except Exception:
+                pass
+            return False
+        return bool(getattr(interaction.user, "guild_permissions", None) and interaction.user.guild_permissions.administrator)
+
+    @app_commands.command(name="botservers", description="Check servers where RookieBot is installed (Bot Owner only)")
+    @app_commands.describe(search="Optional Server ID or name filter to check")
+    async def botservers(self, interaction: discord.Interaction, search: Optional[str] = None):
+        """List all installed servers or check whether RookieBot is active in a specific Server ID."""
+        if not await self._is_bot_owner(interaction):
+            await interaction.response.send_message("❌ This command is restricted to the Bot Owner.", ephemeral=True)
+            return
+
+        db_rows = await database.get_bot_guilds()
+        prem_map = {int(r["guild_id"]): bool(r.get("is_premium")) for r in db_rows}
+
+        if self.bot.guilds:
+            entries = sorted(
+                [
+                    {
+                        "guild_id": g.id,
+                        "name": g.name,
+                        "member_count": g.member_count if g.member_count is not None else len(g.members),
+                        "owner_id": g.owner_id or 0,
+                        "is_premium": prem_map.get(g.id, False),
+                    }
+                    for g in self.bot.guilds
+                ],
+                key=lambda x: (-x["member_count"], x["name"].lower()),
+            )
+        else:
+            entries = [
+                {
+                    "guild_id": int(r["guild_id"]),
+                    "name": r["name"],
+                    "member_count": int(r.get("member_count") or 0),
+                    "owner_id": int(r.get("owner_id") or 0),
+                    "is_premium": bool(r.get("is_premium")),
+                }
+                for r in db_rows
+            ]
+
+        query = (search or "").strip()
+        if query:
+            if query.isascii() and query.isdigit():
+                target_id = int(query)
+                match = next((e for e in entries if e["guild_id"] == target_id), None)
+                if not match:
+                    await interaction.response.send_message(
+                        f"❌ **Not Installed:** RookieBot is not currently in server ID `{target_id}`.",
+                        ephemeral=True,
+                    )
+                    return
+                embed = discord.Embed(
+                    title=f"✅ Bot Installed — {match['name']}",
+                    color=discord.Color.green(),
+                    timestamp=discord.utils.utcnow(),
+                )
+                embed.add_field(name="🆔 Server ID", value=f"`{match['guild_id']}`", inline=True)
+                embed.add_field(name="👥 Members", value=f"**{match['member_count']:,}**", inline=True)
+                embed.add_field(name="👑 Owner", value=f"<@{match['owner_id']}>" if match["owner_id"] else "Unknown", inline=True)
+                embed.add_field(name="💎 Plan", value="⭐ Premium" if match["is_premium"] else "🆓 Free Tier", inline=True)
+                await interaction.response.send_message(embed=embed, ephemeral=True)
+                return
+
+            q_lower = query.lower()
+            entries = [e for e in entries if q_lower in e["name"].lower()]
+
+        pager = BotServersPaginationView(author_id=interaction.user.id, entries=entries, query_label=query)
+        view = pager if pager.total_pages > 1 else None
+        await interaction.response.send_message(embed=pager.build_embed(), view=view, ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

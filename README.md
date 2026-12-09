@@ -5,7 +5,7 @@ An enterprise-ready, modular, multi-tenant Discord community management and util
 Engineered for 24/7 uptime, server monetization, community engagement, and multi-guild administration with SQLite async persistence and automated unit testing.
 
 > **📚 Official Command Wiki & Support Server:**
-> View complete tutorials for all 137 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
+> View complete tutorials for all 138 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
 
 ---
 
@@ -131,6 +131,7 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 
 ### 18. 🛠️ Utilities & Server Information (`cogs/utility.py`)
 - `/ping`, `/botinfo` & `/vote`: Check live WebSocket latency, uptime, connected servers, runtime versions, and quick vote/support links.
+- `/botservers [search]`: Bot-owner command to list installed servers or verify installation by Server ID.
 - `/serverinfo`: Server metadata, boosts, creation date, and channel counts.
 - `/userinfo [member]`: User roles, permissions, account age, and join date.
 - `/avatar [user]`: High-resolution avatar viewer with format downloads.
@@ -287,16 +288,16 @@ RookieBot/
 
 ## 🧪 Automated Testing
 
-The bot includes an automated unit test suite that validates all 31 Cogs, 86 slash commands, database schema migrations, and UI components without requiring manual testing:
+The bot includes an automated unit test suite that validates all 31 Cogs, 87 slash commands, database schema migrations, and UI components without requiring manual testing:
 
 ```bash
 # Run the test suite
 python test_bot.py -v
 ```
 
-All 90 test cases pass with a 100% success rate:
+All 92 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
-- ✅ 86 Slash commands registered in command tree
+- ✅ 87 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)
 - ✅ AutoMod regex link interception & anti-spam detection
 - ✅ UI views & button custom IDs (Tickets, Roles, Suggestions, Premium, Help, Verification)

@@ -57,6 +57,7 @@ def _get_config() -> Dict[str, str]:
         "session_secret": os.getenv("WEB_SESSION_SECRET") or _EPHEMERAL_SECRET,
         "store_url": os.getenv("PREMIUM_STORE_URL", "https://discord.com/application-directory"),
         "support_url": support_url,
+        "owner_id": os.getenv("BOT_OWNER_ID", "").strip(),
         "price_label": os.getenv("PREMIUM_PRICE_LABEL", "$1/mo"),
         "port": os.getenv("WEB_PORT", "8080"),
     }
@@ -332,7 +333,7 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
 </head>
 <body>
   <nav class="nav">
-    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 86 Commands</span></a>
+    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 87 Commands</span></a>
     <div class="nav-links">
       <a class="btn btn-ghost" href="/commands">Commands</a>
       <a class="btn btn-ghost" href="https://github.com/rk-ranjith0143/RookieBot/wiki" target="_blank" rel="noopener">Wiki</a>
@@ -379,6 +380,7 @@ class RookieWebDashboard:
                 web.get("/callback", self.callback),
                 web.get("/logout", self.logout),
                 web.get("/dashboard", self.dashboard_home),
+                web.get("/admin/servers", self.admin_servers),
                 web.get("/dashboard/{guild_id}", self.dashboard_guild_get),
                 web.post("/dashboard/{guild_id}", self.dashboard_guild_post),
                 web.post("/dashboard/{guild_id}/words", self.dashboard_words_post),
@@ -417,7 +419,7 @@ class RookieWebDashboard:
         telemetry = await database.get_bot_telemetry()
         if not telemetry:
             return web.json_response(
-                {"status": "ok", "online": False, "guilds": 0, "users": 0, "commands": 86, "uptime_seconds": 0}
+                {"status": "ok", "online": False, "guilds": 0, "users": 0, "commands": 87, "uptime_seconds": 0}
             )
         started_at = float(telemetry.get("started_at") or 0)
         uptime_sec = max(0, int(time.time() - started_at)) if started_at > 0 else 0
@@ -428,7 +430,7 @@ class RookieWebDashboard:
                 "online": is_online,
                 "guilds": int(telemetry.get("guild_count") or 0),
                 "users": int(telemetry.get("user_count") or 0),
-                "commands": int(telemetry.get("command_count") or 86),
+                "commands": int(telemetry.get("command_count") or 87),
                 "uptime_seconds": uptime_sec,
             }
         )
@@ -524,7 +526,7 @@ class RookieWebDashboard:
                 ("/snipe / /editsnipe", "Recover up to 10 recent deleted or edited messages per channel"),
                 ("/remindme / /afk / /embed", "Timers, AFK auto-replies & modal announcement builder"),
                 ("/serverinfo / /userinfo / /avatar / /roll / /8ball", "Server/member diagnostics and fun utilities"),
-                ("/botinfo / /ping / /vote / /help / !help / !ping / !sync", "Live bot status, latency, voting links, interactive help & sync"),
+                ("/botinfo / /ping / /vote / /botservers / /help / !help / !ping / !sync", "Live status, latency, voting links, owner server inspector & help"),
                 ("/premium / /redeem / /license", "Free Tier overview, $1/mo Premium upgrade & license keys"),
             ]),
         ]
@@ -540,7 +542,7 @@ class RookieWebDashboard:
 
         body = f"""
         <h2 style="margin-top:0;">📚 RookieBot Command Directory</h2>
-        <p class="muted" style="margin-bottom:16px;">All <strong>86 slash commands</strong> and prefix commands (<strong>137</strong> total workflows).</p>
+        <p class="muted" style="margin-bottom:16px;">All <strong>87 slash commands</strong> and prefix commands (<strong>138</strong> total workflows).</p>
         <input id="cmdFilter" type="text" placeholder="Search commands (e.g. tempban, reactionrole, slots, counting)..." oninput="filterCmds(this.value)" />
         {"".join(cards_html)}
         <script>
@@ -562,7 +564,7 @@ class RookieWebDashboard:
         telemetry = await database.get_bot_telemetry()
         guild_str = f"{telemetry['guild_count']:,}" if telemetry and telemetry.get("guild_count") else "Live"
         user_str = f"{telemetry['user_count']:,}" if telemetry and telemetry.get("user_count") else "Active"
-        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "86"
+        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "87"
         is_recent = bool(telemetry and (time.time() - float(telemetry.get("updated_at", 0)) < 900))
         status_pill = '<span class="pill pill-green">🟢 Bot Online 24/7</span>' if is_recent else '<span class="pill pill-muted">⚡ Ready</span>'
 
@@ -779,6 +781,12 @@ class RookieWebDashboard:
         resp.del_cookie(SESSION_COOKIE_NAME)
         raise resp
 
+    def _is_web_owner(self, session: Optional[Dict[str, Any]], cfg: Dict[str, str]) -> bool:
+        owner_id = cfg.get("owner_id", "")
+        if not owner_id or not session:
+            return False
+        return str(session.get("user", {}).get("id", "")) == owner_id
+
     async def dashboard_home(self, request: web.Request) -> web.Response:
         cfg = _get_config()
         session = self._get_session(request, cfg)
@@ -786,7 +794,12 @@ class RookieWebDashboard:
             raise web.HTTPFound("/login")
 
         guilds: List[Dict[str, Any]] = session.get("guilds", [])
-        cards = []
+        db_guilds = await database.get_bot_guilds()
+        installed_map = {int(r["guild_id"]): r for r in db_guilds}
+        is_owner = self._is_web_owner(session, cfg)
+
+        active_cards = []
+        inactive_cards = []
         for g in guilds:
             gid_num = _parse_guild_id(str(g.get("id", "")))
             if gid_num is None:
@@ -799,35 +812,128 @@ class RookieWebDashboard:
                 initials = _esc("".join(w[0].upper() for w in str(g.get("name", "")).split()[:2]) or "RB")
                 icon_html = f'<div class="guild-icon">{initials}</div>'
 
-            bot_guild = await self._discord_bot_get(f"/guilds/{gid_num:d}", cfg)
-            if bot_guild:
+            db_row = installed_map.get(gid_num)
+            is_installed = bool(db_row)
+            if not installed_map:
+                is_installed = bool(await self._discord_bot_get(f"/guilds/{gid_num:d}", cfg))
+
+            if is_installed:
                 action = f'<a class="btn btn-primary" href="/dashboard/{gid_num:d}">⚙️ Manage Server</a>'
-                badge = '<span class="pill pill-green">Bot Active</span>'
+                badge = '<span class="pill pill-green">✅ Bot Installed</span>'
+                member_info = f' &bull; 👥 {int(db_row["member_count"]):,} members' if db_row and db_row.get("member_count") else ""
             else:
                 inv = _esc(_invite_url(cfg["client_id"], guild_id=str(gid_num)))
                 action = f'<a class="btn btn-secondary" href="{inv}" target="_blank" rel="noopener">➕ Add RookieBot</a>'
                 badge = '<span class="pill pill-muted">Not Installed</span>'
+                member_info = ""
 
-            cards.append(
-                f"""
+            card_html = f"""
                 <div class="card">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
                     <div class="guild-head">{icon_html}<h3>{gname}</h3></div>
                     {badge}
                   </div>
-                  <p class="muted" style="margin-bottom:14px;">ID: <code>{gid_num:d}</code></p>
+                  <p class="muted" style="margin-bottom:14px;">ID: <code>{gid_num:d}</code>{member_info}</p>
                   {action}
+                </div>
+                """
+            if is_installed:
+                active_cards.append(card_html)
+            else:
+                inactive_cards.append(card_html)
+
+        all_cards = active_cards + inactive_cards
+        grid_html = "\n".join(all_cards) if all_cards else '<div class="card"><p>No servers found where you have Manage Server permission.</p></div>'
+        owner_btn = f'<a class="btn btn-gold" href="/admin/servers">🖥️ All Installed Servers ({len(db_guilds)})</a>' if is_owner else ""
+        body = f"""
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
+          <div>
+            <h2 style="margin:0;">Select a Server to Configure</h2>
+            <p class="muted" style="margin:4px 0 0;">
+              <span class="pill pill-green">Installed: {len(active_cards)}</span>
+              <span class="pill pill-muted">Not Installed: {len(inactive_cards)}</span>
+            </p>
+          </div>
+          {owner_btn}
+        </div>
+        <div class="grid">{grid_html}</div>
+        """
+        return _html_response("Dashboard", body, session=session, client_id=cfg["client_id"])
+
+    async def admin_servers(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        session = self._get_session(request, cfg)
+        if not session:
+            raise web.HTTPFound("/login")
+        if not self._is_web_owner(session, cfg):
+            return web.Response(text="Forbidden: Bot Owner access required.", status=403)
+
+        raw_q = request.query.get("q", "").strip()[:100]
+        safe_q = html.escape(raw_q, quote=True)
+        servers = await database.get_bot_guilds(search=raw_q or None)
+
+        check_banner = ""
+        check_gid = _parse_guild_id(raw_q)
+        if check_gid is not None:
+            exact = await database.get_bot_guild(check_gid)
+            if exact:
+                check_banner = f'<div class="alert">✅ <strong>Installed:</strong> RookieBot is active in <strong>{html.escape(str(exact["name"]), quote=True)}</strong> (ID <code>{check_gid:d}</code>, {int(exact.get("member_count") or 0):,} members).</div>'
+            else:
+                check_banner = f'<div class="alert alert-warn">❌ <strong>Not Installed:</strong> RookieBot is not in server ID <code>{check_gid:d}</code>.</div>'
+
+        rows = []
+        total_members = 0
+        for s in servers:
+            gid = int(s["guild_id"])
+            sname = html.escape(str(s.get("name") or f"Server #{gid:d}"), quote=True)
+            mcount = int(s.get("member_count") or 0)
+            total_members += mcount
+            prem = '<span class="pill pill-gold">⭐ Premium</span>' if s.get("is_premium") else '<span class="pill pill-muted">Free</span>'
+            icon_hash = s.get("icon_hash")
+            if icon_hash:
+                icon_html = f'<div class="guild-icon"><img src="https://cdn.discordapp.com/icons/{gid:d}/{_esc(icon_hash)}.png?size=128" alt="" /></div>'
+            else:
+                initials = html.escape("".join(w[0].upper() for w in str(s.get("name") or "").split()[:2]) or "RB", quote=True)
+                icon_html = f'<div class="guild-icon">{initials}</div>'
+            rows.append(
+                f"""
+                <div class="card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+                    <div class="guild-head">{icon_html}<h3>{sname}</h3></div>
+                    {prem}
+                  </div>
+                  <p class="muted" style="margin-bottom:12px;">
+                    ID: <code>{gid:d}</code> &bull; 👥 <strong>{mcount:,}</strong> members &bull; Owner: <code>{int(s.get("owner_id") or 0)}</code>
+                  </p>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <a class="btn btn-secondary" href="/leaderboard/{gid:d}">🏆 Leaderboard</a>
+                    <a class="btn btn-primary" href="/dashboard/{gid:d}">⚙️ Dashboard</a>
+                  </div>
                 </div>
                 """
             )
 
-        grid_html = "\n".join(cards) if cards else '<div class="card"><p>No servers found where you have Manage Server permission.</p></div>'
+        grid_html = "\n".join(rows) if rows else '<div class="card"><p class="muted">No matching installed servers found.</p></div>'
         body = f"""
-        <h2 style="margin-top:0;">Select a Server to Configure</h2>
-        <p class="muted" style="margin-bottom:22px;">Showing servers where you hold <strong>Manage Server</strong> or <strong>Administrator</strong> permission.</p>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
+          <div>
+            <a class="muted" href="/dashboard">← Back to My Servers</a>
+            <h2 style="margin:6px 0 0;">🖥️ Bot Installed Servers Inspector</h2>
+          </div>
+          <div>
+            <span class="pill pill-green">{len(servers)} Matching Server(s)</span>
+            <span class="pill pill-muted">{total_members:,} Members</span>
+          </div>
+        </div>
+        {check_banner}
+        <form method="get" action="/admin/servers" style="display:flex;gap:10px;margin-bottom:20px;align-items:flex-start;">
+          <input type="text" name="q" value="{safe_q}" placeholder="Check Server ID (e.g. 123456789) or search server name..." maxlength="100" style="margin-bottom:0;" />
+          <button type="submit" class="btn btn-primary">🔍 Check / Search</button>
+          <a class="btn btn-secondary" href="/admin/servers">Reset</a>
+        </form>
         <div class="grid">{grid_html}</div>
         """
-        return _html_response("Dashboard", body, session=session, client_id=cfg["client_id"])
+        return _html_response("Installed Servers", body, session=session, client_id=cfg["client_id"])
 
     def _find_authorized_guild(self, session: Dict[str, Any], guild_id_str: str) -> Optional[Dict[str, Any]]:
         for g in session.get("guilds", []):

@@ -6,7 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from database import get_guild_settings, save_bot_telemetry, update_guild_setting
+from database import get_guild_settings, save_bot_telemetry, sync_bot_guilds, update_guild_setting
 
 
 class Events(commands.Cog):
@@ -22,13 +22,25 @@ class Events(commands.Cog):
             self.topgg_sync_loop.cancel()
 
     async def _sync_telemetry(self):
-        """Publish live bot guild/user/command counts to shared SQLite telemetry."""
+        """Publish live bot guild/user/command counts and installed guild roster to shared SQLite."""
         guild_count = len(self.bot.guilds)
         user_count = sum((g.member_count or 0) for g in self.bot.guilds)
         cmd_count = len(self.bot.tree.get_commands())
         started_at = getattr(self.bot, "started_at", 0.0)
+        guild_rows = [
+            {
+                "guild_id": g.id,
+                "name": g.name,
+                "member_count": g.member_count if g.member_count is not None else len(g.members),
+                "owner_id": g.owner_id or 0,
+                "icon_hash": g.icon.key if g.icon else None,
+                "joined_at": g.me.joined_at.timestamp() if (g.me and g.me.joined_at) else 0.0,
+            }
+            for g in self.bot.guilds
+        ]
         try:
             await save_bot_telemetry(guild_count, user_count, cmd_count, started_at)
+            await sync_bot_guilds(guild_rows)
         except Exception:
             pass
 
