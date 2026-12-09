@@ -13,6 +13,65 @@ from discord.ext import commands
 import database
 
 
+def _get_default_bot_urls() -> Dict[str, str]:
+    client_id = os.getenv("DISCORD_CLIENT_ID", "1573972129605492856").strip() or "1573972129605492856"
+    return {
+        "client_id": client_id,
+        "invite": f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=1391856053494&scope=bot%20applications.commands",
+        "web": os.getenv("WEB_BASE_URL", "").strip(),
+        "wiki": "https://github.com/rk-ranjith0143/RookieBot/wiki",
+        "support": os.getenv("SUPPORT_SERVER_URL", "https://discord.gg/BTsTUhSspt").strip(),
+        "topgg_vote": os.getenv("TOPGG_VOTE_URL", "").strip() or f"https://top.gg/bot/{client_id}/vote",
+        "dbl_vote": os.getenv("DBL_VOTE_URL", "").strip() or f"https://discordbotlist.com/bots/{client_id}/upvote",
+        "app_dir": os.getenv("APP_DIRECTORY_URL", "").strip() or f"https://discord.com/application-directory/{client_id}",
+    }
+
+
+class VoteRewardView(ui.View):
+    """Persistent vote directory links paired with a 1-click Top.gg vote reward claim button."""
+
+    def __init__(self, urls: Optional[Dict[str, str]] = None):
+        super().__init__(timeout=None)
+        u = urls or _get_default_bot_urls()
+        self.add_item(ui.Button(label="Top.gg", style=discord.ButtonStyle.link, url=u["topgg_vote"], emoji="🏆", row=0))
+        self.add_item(ui.Button(label="DiscordBotList", style=discord.ButtonStyle.link, url=u["dbl_vote"], emoji="🗳️", row=0))
+        self.add_item(ui.Button(label="App Directory", style=discord.ButtonStyle.link, url=u["app_dir"], emoji="⭐", row=0))
+        if u["support"].startswith("http"):
+            self.add_item(ui.Button(label="Support Server", style=discord.ButtonStyle.link, url=u["support"], emoji="💬", row=0))
+        self.add_item(ui.Button(label="Invite Bot", style=discord.ButtonStyle.link, url=u["invite"], emoji="➕", row=0))
+
+    @ui.button(
+        label="Claim Vote Reward (+500 Coins & +150 XP)",
+        emoji="🎁",
+        style=discord.ButtonStyle.success,
+        custom_id="vote_claim_reward",
+        row=1,
+    )
+    async def claim_reward(self, interaction: discord.Interaction, button: ui.Button):
+        if not interaction.guild:
+            await interaction.response.send_message("❌ Run `/vote` inside a server to claim your coins & XP there!", ephemeral=True)
+            return
+        reward = await database.claim_user_vote_reward(interaction.guild.id, interaction.user.id)
+        if not reward:
+            await interaction.response.send_message(
+                "🗳️ No unclaimed Top.gg vote found in the last 24 hours! Vote using **Top.gg** above and click **Claim** again.",
+                ephemeral=True,
+            )
+            return
+        weekend_tag = " (**2× Weekend Bonus!**)" if reward["is_weekend"] else ""
+        embed = discord.Embed(
+            title="🎁 Vote Reward Claimed!",
+            description=(
+                f"Thanks for supporting **RookieBot**{weekend_tag}!\n\n"
+                f"• 🪙 **Coins Added:** `+{reward['coins_granted']:,}` *(Balance: `{reward['new_balance']:,}`)*\n"
+                f"• ✨ **XP Added:** `+{reward['xp_granted']:,}` *(Level `{reward['new_level']}`)*"
+            ),
+            color=discord.Color.green(),
+            timestamp=discord.utils.utcnow(),
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
 class BotServersPaginationView(ui.View):
     """Interactive Prev/Next pager for viewing all servers RookieBot is installed in."""
 
@@ -445,17 +504,7 @@ class Utility(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     def _get_bot_urls(self) -> Dict[str, str]:
-        client_id = os.getenv("DISCORD_CLIENT_ID", "1573972129605492856").strip() or "1573972129605492856"
-        return {
-            "client_id": client_id,
-            "invite": f"https://discord.com/oauth2/authorize?client_id={client_id}&permissions=1391856053494&scope=bot%20applications.commands",
-            "web": os.getenv("WEB_BASE_URL", "").strip(),
-            "wiki": "https://github.com/rk-ranjith0143/RookieBot/wiki",
-            "support": os.getenv("SUPPORT_SERVER_URL", "https://discord.gg/BTsTUhSspt").strip(),
-            "topgg_vote": os.getenv("TOPGG_VOTE_URL", "").strip() or f"https://top.gg/bot/{client_id}/vote",
-            "dbl_vote": os.getenv("DBL_VOTE_URL", "").strip() or f"https://discordbotlist.com/bots/{client_id}/upvote",
-            "app_dir": os.getenv("APP_DIRECTORY_URL", "").strip() or f"https://discord.com/application-directory/{client_id}",
-        }
+        return _get_default_bot_urls()
 
     @app_commands.command(name="botinfo", description="View RookieBot's live statistics, uptime, and quick links")
     async def botinfo(self, interaction: discord.Interaction):
@@ -493,9 +542,15 @@ class Utility(commands.Cog):
 
     @app_commands.command(name="vote", description="Support RookieBot by voting on Top.gg, DiscordBotList & Discord App Directory")
     async def vote(self, interaction: discord.Interaction):
-        """Display direct voting and support links with quick-action buttons."""
+        """Display direct voting and support links with a persistent reward claim button."""
         urls = self._get_bot_urls()
         guild_count = len(self.bot.guilds)
+        unclaimed = await database.get_unclaimed_vote_count(interaction.user.id)
+        claim_note = (
+            f"\n\n🎁 **You have `{unclaimed}` unclaimed vote reward(s) ready!** Click **Claim Vote Reward** below."
+            if unclaimed > 0
+            else "\n\n🎁 After voting on Top.gg, click **Claim Vote Reward** below for **+500 Coins & +150 XP** *(2× on weekends)*!"
+        )
         embed = discord.Embed(
             title="🗳️ Vote & Support RookieBot!",
             description=(
@@ -505,11 +560,13 @@ class Utility(commands.Cog):
                 "• 🗳️ **[Vote on DiscordBotList]({dbl})**\n"
                 "• ⭐ **[View on Discord App Directory]({appdir})**\n"
                 "• 💬 **[Join Support Server]({support})**"
+                "{claim_note}"
             ).format(
                 topgg=urls["topgg_vote"],
                 dbl=urls["dbl_vote"],
                 appdir=urls["app_dir"],
                 support=urls["support"] or urls["wiki"],
+                claim_note=claim_note,
             ),
             color=discord.Color.gold(),
             timestamp=discord.utils.utcnow(),
@@ -518,14 +575,7 @@ class Utility(commands.Cog):
             embed.set_thumbnail(url=self.bot.user.display_avatar.url)
         embed.set_footer(text="Thank you for supporting RookieBot!")
 
-        view = ui.View()
-        view.add_item(ui.Button(label="Top.gg", style=discord.ButtonStyle.link, url=urls["topgg_vote"], emoji="🏆"))
-        view.add_item(ui.Button(label="DiscordBotList", style=discord.ButtonStyle.link, url=urls["dbl_vote"], emoji="🗳️"))
-        view.add_item(ui.Button(label="App Directory", style=discord.ButtonStyle.link, url=urls["app_dir"], emoji="⭐"))
-        if urls["support"].startswith("http"):
-            view.add_item(ui.Button(label="Support Server", style=discord.ButtonStyle.link, url=urls["support"], emoji="💬"))
-        view.add_item(ui.Button(label="Invite Bot", style=discord.ButtonStyle.link, url=urls["invite"], emoji="➕"))
-        await interaction.response.send_message(embed=embed, view=view)
+        await interaction.response.send_message(embed=embed, view=VoteRewardView(urls=urls))
 
     async def _is_bot_owner(self, interaction: discord.Interaction) -> bool:
         """Restrict global server inspection to the Bot Owner / Developer Team."""
@@ -614,4 +664,5 @@ class Utility(commands.Cog):
 
 
 async def setup(bot: commands.Bot):
+    bot.add_view(VoteRewardView())
     await bot.add_cog(Utility(bot))

@@ -28,6 +28,7 @@ SESSION_TTL_SECONDS = 86400 * 7
 DEFAULT_SUPPORT_URL = "https://discord.gg/BTsTUhSspt"
 _EPHEMERAL_SECRET = secrets.token_hex(32)
 
+# Allowlist error codes so untrusted ?err= query text is never reflected into HTML (XSS guard).
 _DASHBOARD_ERRORS: Dict[str, str] = {
     "blacklist_limit": "Blacklist limit reached (100 max).",
     "invalid_counting_channel": "Please select a valid Counting channel.",
@@ -58,6 +59,7 @@ def _get_config() -> Dict[str, str]:
         "store_url": os.getenv("PREMIUM_STORE_URL", "https://discord.com/application-directory"),
         "support_url": support_url,
         "owner_id": os.getenv("BOT_OWNER_ID", "").strip(),
+        "topgg_webhook_auth": os.getenv("TOPGG_WEBHOOK_AUTH", "").strip(),
         "price_label": os.getenv("PREMIUM_PRICE_LABEL", "$1/mo"),
         "port": os.getenv("WEB_PORT", "8080"),
     }
@@ -106,6 +108,7 @@ def _esc(val: Any) -> str:
 
 
 def _parse_guild_id(raw: str) -> Optional[int]:
+    """Parse a positive ASCII snowflake/row ID (isascii blocks Unicode digits like '²' that pass isdigit)."""
     if not raw or not raw.isascii() or not raw.isdigit():
         return None
     val = int(raw)
@@ -128,6 +131,7 @@ def _html_response(
 
 
 def _has_manage_perms(perm_str: Any) -> bool:
+    """Return True if Discord permissions bitmask includes ADMINISTRATOR (0x8) or MANAGE_GUILD (0x20)."""
     try:
         perms = int(perm_str)
     except (TypeError, ValueError):
@@ -362,6 +366,7 @@ class RookieWebDashboard:
     def __init__(self):
         self.app = web.Application()
         self.http: Optional[aiohttp.ClientSession] = None
+        self._api_cache: Dict[str, tuple[float, Any]] = {}
         self.app.on_startup.append(self._on_startup)
         self.app.on_cleanup.append(self._on_cleanup)
         self.app.add_routes(
@@ -376,6 +381,7 @@ class RookieWebDashboard:
                 web.get("/privacy", self.privacy_page),
                 web.get("/health", self.health),
                 web.get("/api/stats", self.api_stats),
+                web.post("/webhooks/topgg", self.topgg_webhook),
                 web.get("/login", self.login),
                 web.get("/callback", self.callback),
                 web.get("/logout", self.logout),
@@ -403,14 +409,57 @@ class RookieWebDashboard:
         cookie_val = request.cookies.get(SESSION_COOKIE_NAME)
         return verify_payload(cookie_val, cfg["session_secret"])
 
-    async def _discord_bot_get(self, path: str, cfg: Dict[str, str]) -> Optional[Any]:
+    async def _discord_bot_get(self, path: str, cfg: Dict[str, str], ttl: float = 30.0) -> Optional[Any]:
+        now = time.monotonic()
+        cached = self._api_cache.get(path)
+        if cached and (now - cached[0]) < ttl:
+            return cached[1]
         if not cfg["token"] or not self.http:
             return None
         headers = {"Authorization": f"Bot {cfg['token']}"}
         async with self.http.get(f"{DISCORD_API_BASE}{path}", headers=headers) as resp:
             if resp.status == 200:
-                return await resp.json()
+                data = await resp.json()
+                if len(self._api_cache) >= 256:
+                    self._api_cache.clear()
+                self._api_cache[path] = (now, data)
+                return data
             return None
+
+    async def topgg_webhook(self, request: web.Request) -> web.Response:
+        """Receive authenticated Top.gg upvote webhooks and store unclaimed user vote rewards."""
+        cfg = _get_config()
+        expected = cfg.get("topgg_webhook_auth", "")
+        if not expected:
+            return web.json_response({"error": "Webhook authentication is not configured."}, status=503)
+
+        auth_hdr = request.headers.get("Authorization", "").strip()
+        bearer_expected = expected if expected.lower().startswith("bearer ") else f"Bearer {expected}"
+        if not (hmac.compare_digest(auth_hdr, expected) or hmac.compare_digest(auth_hdr, bearer_expected)):
+            return web.json_response({"error": "Unauthorized"}, status=401)
+
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON body"}, status=400)
+
+        if not isinstance(payload, dict):
+            return web.json_response({"error": "Invalid payload"}, status=400)
+
+        uid = _parse_guild_id(str(payload.get("user", "")))
+        if uid is None:
+            return web.json_response({"error": "Invalid voter user ID"}, status=400)
+
+        vote_type = str(payload.get("type", "upvote")).lower()
+        if vote_type not in ("upvote", "test"):
+            return web.json_response({"status": "ignored", "type": vote_type})
+
+        vote_id = await database.record_user_vote(
+            user_id=uid,
+            source="topgg",
+            is_weekend=bool(payload.get("isWeekend", False)),
+        )
+        return web.json_response({"status": "ok", "vote_id": vote_id})
 
     async def health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "rookie-web"})

@@ -56,6 +56,7 @@ async def _is_ticket_staff(member: discord.abc.User, guild_id: int) -> bool:
     return bool(support_role_id and any(r.id == support_role_id for r in member.roles))
 
 
+# Track active closing channels so button clicks and /ticket close cannot double-close during the 5s delay.
 _CLOSING_CHANNELS: set[int] = set()
 
 
@@ -128,6 +129,7 @@ async def _archive_and_close_ticket(
         await asyncio.sleep(5)
         try:
             await channel.delete(reason=f"Ticket closed by {closed_by}")
+        # Catch NotFound before HTTPException (NotFound is a subclass) if deleted concurrently.
         except discord.NotFound:
             pass
         except discord.HTTPException as e:

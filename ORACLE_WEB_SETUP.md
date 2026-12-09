@@ -62,3 +62,16 @@ Your [`docker-compose.yml`](docker-compose.yml) runs **two services** sharing th
    ```
 3. Visit **`https://rookiebot.duckdns.org`** in your browser!
 4. Now on **Top.gg → Edit → Features**, you can set your **Website URL** to `https://rookiebot.duckdns.org` and genuinely enable **Web Interface**!
+
+---
+
+## Step 5: Optional Automated Daily SQLite Backups & Top.gg Vote Webhook
+
+1. **Automated Daily Hot SQLite Backup:**
+   `scripts/backup_db.py` uses SQLite's online `.backup()` API (safe while containers are running) and retains the 7 latest snapshots under `./data/backups/`. Add a daily 03:00 AM cron job on your Oracle VM:
+   ```bash
+   (crontab -l 2>/dev/null; echo "0 3 * * * cd ~/RookieBot && python3 scripts/backup_db.py >> data/backups/cron.log 2>&1") | crontab -
+   ```
+2. **Top.gg Vote Reward Webhook (`POST /webhooks/topgg`):**
+   - Add `TOPGG_WEBHOOK_AUTH=your_long_random_secret` to `.env` and rebuild (`sudo docker compose up -d --build`).
+   - On Top.gg → **Edit → Webhooks**, set **Webhook URL** to `https://rookiebot.duckdns.org/webhooks/topgg` and **Authorization** to that same secret so voters can claim **+500 Coins & +150 XP** via `/vote`!

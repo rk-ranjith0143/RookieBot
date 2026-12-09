@@ -1440,6 +1440,91 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             await util.botservers.callback(util, inter, search="99999")
             self.assertIn("Not Installed", inter.response.send_message.call_args.args[0])
 
+    async def test_topgg_webhook_and_vote_rewards(self):
+        """Verify Top.gg vote webhook authentication, reward claim atomic grant, and button replay guard."""
+        import aiohttp.test_utils
+        from unittest.mock import patch
+        from web.app import RookieWebDashboard
+        from cogs.utility import VoteRewardView
+
+        dash = RookieWebDashboard()
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            # Unconfigured webhook returns 503
+            with patch.dict(os.environ, {"TOPGG_WEBHOOK_AUTH": ""}, clear=False):
+                r_unconf = await client.post("/webhooks/topgg", json={"user": "777001", "type": "upvote"})
+                self.assertEqual(r_unconf.status, 503)
+
+            with patch.dict(os.environ, {"TOPGG_WEBHOOK_AUTH": "vote_secret_123"}, clear=False):
+                r_bad = await client.post("/webhooks/topgg", json={"user": "777001"}, headers={"Authorization": "wrong"})
+                self.assertEqual(r_bad.status, 401)
+
+                r_ok = await client.post(
+                    "/webhooks/topgg",
+                    json={"user": "777001", "type": "upvote", "isWeekend": True},
+                    headers={"Authorization": "vote_secret_123"},
+                )
+                self.assertEqual(r_ok.status, 200)
+                self.assertEqual(await database.get_unclaimed_vote_count(777001), 1)
+
+        # Claiming via VoteRewardView grants 2x weekend coins + XP once only
+        view = VoteRewardView()
+        inter = MagicMock(spec=discord.Interaction)
+        inter.guild = MagicMock(spec=discord.Guild)
+        inter.guild.id = 888001
+        inter.user = MagicMock(spec=discord.Member)
+        inter.user.id = 777001
+        inter.response = AsyncMock()
+
+        await view.claim_reward.callback(inter)
+        self.assertEqual(await database.get_unclaimed_vote_count(777001), 0)
+        self.assertEqual(await database.get_user_balance(888001, 777001), 1100)  # 100 start + 1000 weekend bonus
+        _, lvl, xp, _ = await database.get_user_level_data(888001, 777001)
+        self.assertEqual((lvl, xp), (3, 0))  # 300 weekend XP => Lv 3
+
+        # Second claim is rejected cleanly
+        await view.claim_reward.callback(inter)
+        self.assertIn("No unclaimed Top.gg vote", inter.response.send_message.call_args.args[0])
+
+    async def test_database_hot_backup_and_ttl_cache(self):
+        """Verify online sqlite3 backup pruning and 30s web API TTL caching."""
+        from web.app import RookieWebDashboard
+
+        with tempfile.TemporaryDirectory() as bdir:
+            p1 = await database.backup_database(backup_dir=bdir, keep=1)
+            self.assertTrue(os.path.exists(p1))
+            await database.backup_database(backup_dir=bdir, keep=1)
+            files = [f for f in os.listdir(bdir) if f.endswith(".db")]
+            self.assertEqual(len(files), 1)
+
+        dash = RookieWebDashboard()
+        cfg = {"token": "fake_tok"}
+        calls = 0
+
+        class _FakeResp:
+            status = 200
+
+            async def json(self):
+                return {"id": "123", "name": "Cached Guild"}
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeHttp:
+            def get(self, url, headers=None):
+                nonlocal calls
+                calls += 1
+                return _FakeResp()
+
+        dash.http = _FakeHttp()
+        r1 = await dash._discord_bot_get("/guilds/123", cfg, ttl=30.0)
+        r2 = await dash._discord_bot_get("/guilds/123", cfg, ttl=30.0)
+        self.assertEqual(r1["name"], "Cached Guild")
+        self.assertEqual(r2["name"], "Cached Guild")
+        self.assertEqual(calls, 1)
+
     # -----------------------------------------------------------------------
     # 4. UI Components, Colors, and Views
     # -----------------------------------------------------------------------

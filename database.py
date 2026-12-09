@@ -556,6 +556,20 @@ def init_db_sync():
             """
         )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_votes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                source TEXT DEFAULT 'topgg',
+                is_weekend INTEGER DEFAULT 0,
+                voted_at REAL NOT NULL,
+                claimed INTEGER DEFAULT 0,
+                claimed_guild_id INTEGER DEFAULT NULL
+            )
+            """
+        )
+
         conn.commit()
 
 
@@ -724,6 +738,7 @@ def _normalize_xp_to_level(total_xp: int) -> Tuple[int, int]:
 
 
 def _cumulative_xp(level: int, xp: int) -> int:
+    """Convert (level, current_xp) to cumulative XP using sum(1..level-1)*100 + xp."""
     lvl = max(1, int(level))
     rem = max(0, int(xp))
     prior = sum(i * 100 for i in range(1, lvl))
@@ -733,6 +748,7 @@ def _cumulative_xp(level: int, xp: int) -> int:
 def _upsert_user_xp_conn(conn: sqlite3.Connection, guild_id: int, user_id: int, total_xp: int) -> Tuple[int, int]:
     level, xp = _normalize_xp_to_level(total_xp)
     now = time.time()
+    # Omitting last_xp_time on conflict preserves the member's existing chat XP cooldown.
     conn.execute(
         """
         INSERT INTO user_levels (guild_id, user_id, xp, level, last_xp_time)
@@ -759,6 +775,7 @@ async def set_user_xp(guild_id: int, user_id: int, total_xp: int) -> Tuple[int, 
 
 def _adjust_user_xp_sync(guild_id: int, user_id: int, delta: int) -> Tuple[int, int]:
     with _get_connection() as conn:
+        # Upgrade to a write lock upfront so concurrent chat/voice XP ticks serialize cleanly.
         conn.execute("BEGIN IMMEDIATE")
         cursor = conn.cursor()
         cursor.execute(
@@ -3500,6 +3517,150 @@ def _get_bot_guild_sync(guild_id: int) -> Optional[Dict[str, Any]]:
 
 async def get_bot_guild(guild_id: int) -> Optional[Dict[str, Any]]:
     return await asyncio.to_thread(_get_bot_guild_sync, guild_id)
+
+
+# ---------------------------------------------------------------------------
+# Vote Webhook Tracking, Rewards & Safe Hot SQLite Backups
+# ---------------------------------------------------------------------------
+
+def _record_user_vote_sync(user_id: int, source: str = "topgg", is_weekend: bool = False) -> int:
+    now = time.time()
+    with _get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO user_votes (user_id, source, is_weekend, voted_at, claimed)
+            VALUES (?, ?, ?, ?, 0)
+            """,
+            (int(user_id), str(source)[:32], 1 if is_weekend else 0, now),
+        )
+        conn.commit()
+        return int(cursor.lastrowid)
+
+
+async def record_user_vote(user_id: int, source: str = "topgg", is_weekend: bool = False) -> int:
+    return await asyncio.to_thread(_record_user_vote_sync, user_id, source, is_weekend)
+
+
+def _get_unclaimed_vote_count_sync(user_id: int, max_age_seconds: float = 86400.0) -> int:
+    cutoff = time.time() - max_age_seconds
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM user_votes WHERE user_id = ? AND claimed = 0 AND voted_at >= ?",
+            (int(user_id), cutoff),
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+
+async def get_unclaimed_vote_count(user_id: int, max_age_seconds: float = 86400.0) -> int:
+    return await asyncio.to_thread(_get_unclaimed_vote_count_sync, user_id, max_age_seconds)
+
+
+def _claim_user_vote_reward_sync(
+    guild_id: int,
+    user_id: int,
+    base_coins: int = 500,
+    base_xp: int = 150,
+    max_age_seconds: float = 86400.0,
+) -> Optional[Dict[str, Any]]:
+    """Atomically claim one recent upvote and grant bonus coins + XP in the chosen server."""
+    cutoff = time.time() - max_age_seconds
+    with _get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        row = cursor.execute(
+            """
+            SELECT id, is_weekend FROM user_votes
+            WHERE user_id = ? AND claimed = 0 AND voted_at >= ?
+            ORDER BY id ASC LIMIT 1
+            """,
+            (int(user_id), cutoff),
+        ).fetchone()
+        if not row:
+            return None
+
+        vote_id = int(row["id"])
+        multiplier = 2 if row["is_weekend"] else 1
+        coins_granted = base_coins * multiplier
+        xp_granted = base_xp * multiplier
+
+        cursor.execute(
+            "UPDATE user_votes SET claimed = 1, claimed_guild_id = ? WHERE id = ?",
+            (int(guild_id), vote_id),
+        )
+
+        eco_row = cursor.execute(
+            "SELECT balance FROM user_economy WHERE guild_id = ? AND user_id = ?",
+            (int(guild_id), int(user_id)),
+        ).fetchone()
+        new_balance = (int(eco_row["balance"]) if eco_row else 100) + coins_granted
+        cursor.execute(
+            """
+            INSERT INTO user_economy (guild_id, user_id, balance, last_daily)
+            VALUES (?, ?, ?, 0)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET balance = excluded.balance
+            """,
+            (int(guild_id), int(user_id), new_balance),
+        )
+
+        lvl_row = cursor.execute(
+            "SELECT xp, level FROM user_levels WHERE guild_id = ? AND user_id = ?",
+            (int(guild_id), int(user_id)),
+        ).fetchone()
+        cur_total_xp = _cumulative_xp(lvl_row["level"], lvl_row["xp"]) if lvl_row else 0
+        new_level, rem_xp = _upsert_user_xp_conn(conn, int(guild_id), int(user_id), cur_total_xp + xp_granted)
+        conn.commit()
+        return {
+            "vote_id": vote_id,
+            "is_weekend": bool(row["is_weekend"]),
+            "coins_granted": coins_granted,
+            "new_balance": new_balance,
+            "xp_granted": xp_granted,
+            "new_level": new_level,
+            "rem_xp": rem_xp,
+        }
+
+
+async def claim_user_vote_reward(
+    guild_id: int,
+    user_id: int,
+    base_coins: int = 500,
+    base_xp: int = 150,
+    max_age_seconds: float = 86400.0,
+) -> Optional[Dict[str, Any]]:
+    return await asyncio.to_thread(
+        _claim_user_vote_reward_sync, guild_id, user_id, base_coins, base_xp, max_age_seconds
+    )
+
+
+def backup_database_sync(backup_dir: Optional[str] = None, keep: int = 7) -> str:
+    """Create a hot, WAL-safe snapshot using sqlite3's online backup API and prune old files."""
+    target_dir = backup_dir or os.path.join(DB_DIR, "backups")
+    os.makedirs(target_dir, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dest_path = os.path.join(target_dir, f"bot-{stamp}.db")
+    with _get_connection() as src_conn:
+        dst_conn = sqlite3.connect(dest_path, timeout=20.0)
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+
+    if keep > 0:
+        files = sorted(
+            (f for f in os.listdir(target_dir) if f.startswith("bot-") and f.endswith(".db")),
+            reverse=True,
+        )
+        for old_file in files[keep:]:
+            try:
+                os.remove(os.path.join(target_dir, old_file))
+            except OSError:
+                pass
+    return dest_path
+
+
+async def backup_database(backup_dir: Optional[str] = None, keep: int = 7) -> str:
+    return await asyncio.to_thread(backup_database_sync, backup_dir, keep)
 
 
 

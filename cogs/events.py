@@ -60,6 +60,7 @@ class Events(commands.Cog):
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 headers = {"Authorization": token, "Content-Type": "application/json"}
                 async with session.post(url, json=payload, headers=headers) as resp:
+                    # Support both Top.gg legacy tokens (raw header) and v1 tokens (Bearer prefix).
                     if resp.status == 401 and not token.lower().startswith("bearer "):
                         headers["Authorization"] = f"Bearer {token}"
                         async with session.post(url, json=payload, headers=headers) as retry_resp:
