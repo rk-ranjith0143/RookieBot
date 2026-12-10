@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div style="margin-bottom:12px;">
+    {% if is_recent %}
+      <span class="pill pill-green">🟢 Bot Online 24/7</span>
+    {% else %}
+      <span class="pill pill-muted">⚡ Ready</span>
+    {% endif %}
+  </div>
+  <h1>All-in-One Discord Moderation, Roles, Leveling &amp; Automation</h1>
+  <p>
+    Configure AutoMod shields, Mod Logs, Welcome Cards, Support Tickets, Reaction/Dropdown Roles,
+    Chat &amp; Voice XP, Economy, Counting &amp; Scheduled Announcements from Discord or your browser.
+  </p>
+  <div class="hero-actions">
+    <a class="btn btn-primary" href="{{ '/dashboard' if (session and session.user) else '/login' }}">⚙️ Open Web Dashboard</a>
+    <a class="btn btn-secondary" href="/invite" target="_blank" rel="noopener">➕ Invite RookieBot</a>
+    <a class="btn btn-secondary" href="/support" target="_blank" rel="noopener">💬 Support Server</a>
+    <a class="btn btn-gold" href="{{ store_url }}" target="_blank" rel="noopener">⭐ Premium ({{ price_label }})</a>
+  </div>
+</section>
+
+<section class="grid">
+  <div class="card"><h3>🌐 Servers Protected</h3><p style="font-size:1.5rem;font-weight:800;color:var(--text);">{{ guild_str }}</p></div>
+  <div class="card"><h3>👥 Members Reached</h3><p style="font-size:1.5rem;font-weight:800;color:var(--text);">{{ user_str }}</p></div>
+  <div class="card"><h3>⚡ Slash Commands</h3><p style="font-size:1.5rem;font-weight:800;color:var(--text);">{{ cmd_str }}</p></div>
+  <div class="card"><h3>💎 Early-Access Plan</h3><p style="font-size:1.5rem;font-weight:800;color:var(--gold);">{{ price_label }}</p></div>
+</section>
+
+<section class="grid">
+  <div class="card">
+    <h3>🛡️ AutoMod &amp; Security</h3>
+    <p>5 protection shields (Anti-Invite, Word Blacklist, Anti-Spam, Mass-Mention, Anti-Raid), temporary bans, warning escalation &amp; 1-click Verification Gate.</p>
+  </div>
+  <div class="card">
+    <h3>📩 Tickets &amp; Staff Apps</h3>
+    <p>Private ticket channels with Claim buttons &amp; <code>.txt</code> transcripts, plus customizable 5-question Staff Application modals.</p>
+  </div>
+  <div class="card">
+    <h3>🎭 Every Role Style</h3>
+    <p>Button panels (<code>/rolepanel</code>), Exclusive dropdowns (<code>/rolemenu</code>), Emoji Reactions (<code>/reactionrole</code>), <code>/temprole</code> &amp; join Auto-Roles.</p>
+  </div>
+  <div class="card">
+    <h3>📈 Chat + Voice XP &amp; Economy</h3>
+    <p>15–25 Chat XP &amp; anti-AFK 10–20 Voice XP/min, milestone roles, wallets, slots, shop, giveaways, counting minigame &amp; scheduled posts.</p>
+  </div>
+</section>
+
+<section class="card">
+  <h3>💎 Free Core + Early-Access Premium ({{ price_label }})</h3>
+  <p>
+    All moderation, leveling, tickets, roles, counting, and scheduling features are <strong>Free</strong>.
+    Upgrade any server for <strong>{{ price_label }}</strong> via <code>/premium</code> or <code>/redeem</code> to unlock
+    unlimited custom tags, unlimited sticky notices, and full live stats channels.
+  </p>
+</section>
+{% endblock %}

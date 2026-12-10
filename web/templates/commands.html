@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<h2 style="margin-top:0;">📚 RookieBot Command Directory</h2>
+<p class="muted" style="margin-bottom:16px;">All <strong>91 slash commands</strong> and prefix commands (<strong>144</strong> total workflows).</p>
+<input id="cmdFilter" type="text" placeholder="Search commands (e.g. tempban, reactionrole, slots, counting)..." oninput="filterCmds(this.value)" />
+{% for sec_title, items in sections %}
+  <div class="card" style="margin-bottom:18px;">
+    <h3>{{ sec_title }}</h3>
+    {% for cmd, desc in items %}
+      <div class="toggle-row cmd-item" data-search="{{ (cmd ~ ' ' ~ desc)|lower }}">
+        <code>{{ cmd }}</code>
+        <span class="muted" style="text-align:right;max-width:62%;">{{ desc }}</span>
+      </div>
+    {% endfor %}
+  </div>
+{% endfor %}
+<script>
+function filterCmds(q) {
+  q = q.toLowerCase().trim();
+  document.querySelectorAll('.cmd-item').forEach(function(el) {
+    el.style.display = (!q || el.dataset.search.indexOf(q) !== -1) ? 'flex' : 'none';
+  });
+}
+</script>
+{% endblock %}

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
+  <div>
+    <a class="muted" href="/dashboard">← Back to My Servers</a>
+    <h2 style="margin:6px 0 0;">🖥️ Bot Installed Servers Inspector</h2>
+  </div>
+  <div>
+    <span class="pill pill-green">{{ servers|length }} Matching Server(s)</span>
+    <span class="pill pill-muted">{{ "{:,}".format(total_members) }} Members</span>
+  </div>
+</div>
+
+{% if exact_match %}
+  <div class="alert">
+    ✅ <strong>Installed:</strong> RookieBot is active in <strong>{{ exact_match.name }}</strong>
+    (ID <code>{{ exact_match.guild_id }}</code>, {{ "{:,}".format(exact_match.member_count or 0) }} members).
+  </div>
+{% elif not_found_gid %}
+  <div class="alert alert-warn">
+    ❌ <strong>Not Installed:</strong> RookieBot is not in server ID <code>{{ not_found_gid }}</code>.
+  </div>
+{% endif %}
+
+<form method="get" action="/admin/servers" style="display:flex;gap:10px;margin-bottom:20px;align-items:flex-start;">
+  <input type="text" name="q" value="{{ search_q }}" placeholder="Check Server ID (e.g. 123456789) or search server name..." maxlength="100" style="margin-bottom:0;" />
+  <button type="submit" class="btn btn-primary">🔍 Check / Search</button>
+  <a class="btn btn-secondary" href="/admin/servers">Reset</a>
+</form>
+
+<div class="grid">
+  {% if not servers %}
+    <div class="card"><p class="muted">No matching installed servers found.</p></div>
+  {% else %}
+    {% for s in servers %}
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+          <div class="guild-head">
+            <div class="guild-icon">
+              {% if s.icon_hash %}
+                <img src="https://cdn.discordapp.com/icons/{{ s.guild_id }}/{{ s.icon_hash }}.png?size=128" alt="" />
+              {% else %}
+                {{ s.initials }}
+              {% endif %}
+            </div>
+            <h3>{{ s.display_name }}</h3>
+          </div>
+          {% if s.is_premium %}
+            <span class="pill pill-gold">⭐ Premium</span>
+          {% else %}
+            <span class="pill pill-muted">Free</span>
+          {% endif %}
+        </div>
+        <p class="muted" style="margin-bottom:12px;">
+          ID: <code>{{ s.guild_id }}</code> &bull; 👥 <strong>{{ "{:,}".format(s.member_count or 0) }}</strong> members &bull; Owner: <code>{{ s.owner_id or 0 }}</code>
+        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="btn btn-secondary" href="/leaderboard/{{ s.guild_id }}">🏆 Leaderboard</a>
+          <a class="btn btn-primary" href="/dashboard/{{ s.guild_id }}">⚙️ Dashboard</a>
+        </div>
+      </div>
+    {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -271,14 +271,22 @@ RookieBot/
 │   ├── utility.py       # /serverinfo, /userinfo, /avatar, /snipe, /editsnipe, !ping, !sync
 │   ├── verification.py  # 1-click verification gate & persistent button (/verifysetup)
 │   └── warns.py         # Unified mod cases, warnings & escalation (/warn, /modlogs, /case)
+├── db/
+│   ├── __init__.py      # Repository exports & schema version constant
+│   ├── core.py          # SQLite connection lifecycle & bounded TTL cache
+│   ├── migrations.py    # Versioned PRAGMA user_version schema & indexes
+│   └── sessions.py      # Bot KV metadata & server-side web sessions
 ├── web/
 │   ├── __init__.py      # Web Dashboard package
-│   └── app.py           # Discord OAuth2 Web Dashboard & Landing Page
+│   ├── app.py           # Discord OAuth2 Web Dashboard & API routes
+│   ├── discord_client.py # Cached Bot REST API client & profile resolver
+│   ├── security.py      # Signed cookies, CSRF/input guards & allowlists
+│   └── templates/       # Auto-escaped Jinja2 HTML templates & macros
 ├── wiki/
 │   └── README.md        # Step-by-step Discord command tutorials (21 modules)
 ├── bot.py               # Main bot launcher and dynamic extension loader
-├── database.py          # Asynchronous SQLite multi-tenant data layer & licensing
-├── test_bot.py          # Comprehensive 116-test automated test suite
+├── database.py          # Asynchronous SQLite multi-tenant CRUD layer
+├── test_bot.py          # Comprehensive 118-test automated test suite
 ├── ORACLE_WEB_SETUP.md  # Free DuckDNS HTTPS + Oracle Cloud Web Dashboard guide
 ├── MONETIZATION.md      # SaaS, Stripe, and B2B Retainer playbook
 ├── Dockerfile           # Optimized production container
@@ -299,7 +307,7 @@ The bot includes an automated unit test suite that validates all 31 Cogs, 91 sla
 python test_bot.py -v
 ```
 
-All 116 test cases pass with a 100% success rate:
+All 118 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
 - ✅ 91 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)

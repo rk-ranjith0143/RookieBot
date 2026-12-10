@@ -3501,6 +3501,77 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.get("/")).status, 200)
                 self.assertEqual((await client.get("/")).status, 429)
 
+    async def test_db_versioned_migrations_and_jinja2_autoescape(self):
+        """Verify PRAGMA user_version migrations, Jinja2 XSS auto-escaping, and progressive async save."""
+        import aiohttp.test_utils
+        from web.app import RookieWebDashboard, SESSION_COOKIE_NAME, sign_payload, _get_config
+
+        ver = await database.get_schema_version()
+        self.assertEqual(ver, database.SCHEMA_VERSION)
+        self.assertGreaterEqual(ver, 2)
+        await database.init_db()
+        self.assertEqual(await database.get_schema_version(), database.SCHEMA_VERSION)
+
+        gid = 99887766
+        await database.set_user_xp(gid, 424242, 120)
+        await database.upsert_user_profiles(
+            [{"user_id": 424242, "username": "<img src=x onerror=alert(2)>", "avatar_url": ""}]
+        )
+
+        cfg = _get_config()
+        sid = await database.create_web_session(
+            {
+                "user": {"id": "777", "username": "<b>Admin</b>"},
+                "guilds": [{"id": str(gid), "name": "Sec <script>Guild</script>", "icon": None}],
+                "csrf": "csrf_tok_j2",
+            },
+            ttl_seconds=3600,
+        )
+        cookie_val = sign_payload({"sid": sid}, cfg["session_secret"])
+
+        dash = RookieWebDashboard()
+
+        async def _fake_bot_get(path, _cfg, ttl=30.0):
+            if path == f"/guilds/{gid}":
+                return {"id": str(gid), "name": "Bad <script>alert(1)</script> Guild"}
+            if path.endswith("/channels"):
+                return [{"id": "101", "name": "general", "type": 0, "position": 0}]
+            if path.endswith("/roles"):
+                return [{"id": "201", "name": "Member", "position": 1, "managed": False}]
+            return None
+
+        dash._discord_bot_get = _fake_bot_get
+
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            lb_resp = await client.get(f"/leaderboard/{gid}")
+            self.assertEqual(lb_resp.status, 200)
+            lb_html = await lb_resp.text()
+            self.assertNotIn("<script>alert(1)</script>", lb_html)
+            self.assertNotIn("<img src=x onerror=alert(2)>", lb_html)
+            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", lb_html)
+
+            cmd_resp = await client.get("/commands")
+            self.assertEqual(cmd_resp.status, 200)
+            self.assertIn("RookieBot Command Directory", await cmd_resp.text())
+
+            client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: cookie_val})
+            guild_resp = await client.get(f"/dashboard/{gid}")
+            self.assertEqual(guild_resp.status, 200)
+            guild_html = await guild_resp.text()
+            self.assertNotIn("<b>Admin</b>", guild_html)
+            self.assertNotIn("<script>Guild</script>", guild_html)
+            self.assertIn("AutoMod Protection Shields", guild_html)
+
+            # Progressive async form save returns JSON when requested with X-Requested-With: fetch
+            save_resp = await client.post(
+                f"/dashboard/{gid}",
+                data={"csrf": "csrf_tok_j2", "anti_invite": "1"},
+                headers={"X-Requested-With": "fetch"},
+            )
+            self.assertEqual(save_resp.status, 200)
+            save_json = await save_resp.json()
+            self.assertTrue(save_json.get("ok"))
+
 
 # Backward compatibility alias
 TestDiscordUtilityBot = TestRookieBot

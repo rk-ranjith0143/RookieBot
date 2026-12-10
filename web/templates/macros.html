@@ -1,0 +1,66 @@
+{% macro user_chip(prefix, raw_uid, profiles) -%}
+{% set uid_str = (raw_uid|string) if raw_uid is not none else "" %}
+{% set prof = profiles.get(uid_str) if uid_str else none %}
+<span style="display:inline-flex;align-items:center;gap:8px;">
+  {%- if prefix %}{{ prefix }} {% endif -%}
+  {%- if prof and prof.username -%}
+    {%- if prof.avatar_url and prof.avatar_url.startswith("https://cdn.discordapp.com/") -%}
+      <img src="{{ prof.avatar_url }}" alt="" width="22" height="22" style="width:22px;height:22px;border-radius:50%;object-fit:cover;vertical-align:middle;" />
+    {%- endif -%}
+    <strong>{{ prof.username }}</strong>
+  {%- else -%}
+    User <code>{{ raw_uid }}</code>
+  {%- endif -%}
+</span>
+{%- endmacro %}
+
+{% macro channel_select(field_id, field_name, text_channels, selected_id, auto_slug=none, auto_presets=none, required=false) -%}
+<select id="{{ field_id }}" name="{{ field_name }}" data-channel-select="1"{% if required %} required{% endif %}>
+  <option value="">-- Not Set --</option>
+  {% if auto_slug and auto_presets and auto_slug in auto_presets %}
+    <option value="__create__:{{ auto_slug }}">✨ Auto-Create #{{ auto_slug }}</option>
+  {% endif %}
+  {% set ns = namespace(found=false) %}
+  {% set sel_str = (selected_id|string) if selected_id else "" %}
+  {% for ch in text_channels %}
+    {% set cid = ch.id|string %}
+    {% if sel_str and sel_str == cid %}{% set ns.found = true %}{% endif %}
+    <option value="{{ cid }}"{% if sel_str and sel_str == cid %} selected{% endif %}>#{{ ch.name or cid }}</option>
+  {% endfor %}
+  {% if selected_id and not ns.found %}
+    <option value="{{ selected_id }}" selected>Channel #{{ selected_id }}</option>
+  {% endif %}
+</select>
+{%- endmacro %}
+
+{% macro role_select(field_id, field_name, assignable_roles, selected_id, required=false) -%}
+<select id="{{ field_id }}" name="{{ field_name }}"{% if required %} required{% endif %}>
+  <option value="">-- Not Set --</option>
+  {% set ns = namespace(found=false) %}
+  {% set sel_str = (selected_id|string) if selected_id else "" %}
+  {% for role in assignable_roles %}
+    {% set rid = role.id|string %}
+    {% if sel_str and sel_str == rid %}{% set ns.found = true %}{% endif %}
+    <option value="{{ rid }}"{% if sel_str and sel_str == rid %} selected{% endif %}>@{{ role.name or rid }}</option>
+  {% endfor %}
+  {% if selected_id and not ns.found %}
+    <option value="{{ selected_id }}" selected>Role #{{ selected_id }}</option>
+  {% endif %}
+</select>
+{%- endmacro %}
+
+{% macro category_select(field_id, field_name, categories, selected_id) -%}
+<select id="{{ field_id }}" name="{{ field_name }}">
+  <option value="">-- Not Set --</option>
+  {% set ns = namespace(found=false) %}
+  {% set sel_str = (selected_id|string) if selected_id else "" %}
+  {% for cat in categories %}
+    {% set cid = cat.id|string %}
+    {% if sel_str and sel_str == cid %}{% set ns.found = true %}{% endif %}
+    <option value="{{ cid }}"{% if sel_str and sel_str == cid %} selected{% endif %}>📁 {{ cat.name or cid }}</option>
+  {% endfor %}
+  {% if selected_id and not ns.found %}
+    <option value="{{ selected_id }}" selected>Category #{{ selected_id }}</option>
+  {% endif %}
+</select>
+{%- endmacro %}

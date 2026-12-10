@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ title }} — RookieBot</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #181b24;
+      --surface-2: #222634;
+      --border: #2e3447;
+      --text: #eef1f7;
+      --muted: #9aa4bf;
+      --accent: #5865f2;
+      --accent-hover: #4752c4;
+      --green: #3ba55d;
+      --gold: #f5b942;
+      --red: #ed4245;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    a { color: inherit; text-decoration: none; }
+    .nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 24px;
+      background: rgba(24, 27, 36, 0.92);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      backdrop-filter: blur(8px);
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.15rem; }
+    .brand-badge {
+      font-size: 0.72rem;
+      background: var(--accent);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+    }
+    .nav-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+    .btn-secondary:hover { border-color: var(--accent); }
+    .btn-gold { background: var(--gold); color: #16181d; }
+    .btn-ghost { background: transparent; color: var(--muted); border-color: var(--border); }
+    .btn-ghost:hover { color: var(--text); }
+    .hero {
+      text-align: center;
+      padding: 44px 20px;
+      background: radial-gradient(circle at top, rgba(88,101,242,0.22), transparent 65%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      margin-bottom: 32px;
+    }
+    .hero h1 { margin: 0 0 12px; font-size: clamp(1.9rem, 4vw, 2.8rem); }
+    .hero p { max-width: 680px; margin: 0 auto 24px; color: var(--muted); font-size: 1.05rem; }
+    .hero-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card h3 { margin-top: 0; margin-bottom: 8px; font-size: 1.06rem; }
+    .card p, .muted { color: var(--muted); margin: 0; }
+    .pill {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .pill-green { background: rgba(59,165,93,0.18); color: #6be293; }
+    .pill-gold { background: rgba(245,185,66,0.18); color: #ffd479; }
+    .pill-muted { background: var(--surface-2); color: var(--muted); }
+    .alert {
+      padding: 12px 16px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+      background: rgba(59,165,93,0.15);
+      border: 1px solid rgba(59,165,93,0.45);
+    }
+    .alert-warn {
+      background: rgba(245,185,66,0.12);
+      border-color: rgba(245,185,66,0.45);
+      color: #ffd98a;
+    }
+    form label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 0.92rem; }
+    select, input[type="text"], input[type="number"], input[type="search"], textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.94rem;
+      margin-bottom: 14px;
+    }
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 12px;
+      background: var(--surface-2);
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+    .toggle-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 0.85rem;
+      margin: 4px 6px 4px 0;
+    }
+    .chip button {
+      background: none;
+      border: none;
+      color: var(--red);
+      cursor: pointer;
+      font-weight: 800;
+      padding: 0 2px;
+    }
+    .guild-head { display: flex; align-items: center; gap: 12px; }
+    .guild-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .guild-icon img { width: 100%; height: 100%; object-fit: cover; }
+    .btn-danger { background: rgba(237,66,69,0.18); border-color: rgba(237,66,69,0.5); color: #ff8e90; }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--surface);
+      border: 1px solid var(--green);
+      color: var(--text);
+      padding: 12px 16px;
+      border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      display: none;
+      z-index: 50;
+      font-weight: 600;
+    }
+    .footer {
+      border-top: 1px solid var(--border);
+      padding: 24px 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .footer a { color: var(--text); text-decoration: underline; margin: 0 8px; }
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 91 Commands</span></a>
+    <div class="nav-links">
+      <a class="btn btn-ghost" href="/commands">Commands</a>
+      <a class="btn btn-ghost" href="https://github.com/rk-ranjith0143/RookieBot/wiki" target="_blank" rel="noopener">Wiki</a>
+      <a class="btn btn-ghost" href="/support" target="_blank" rel="noopener">Support</a>
+      {% if session and session.user %}
+        <a class="btn btn-secondary" href="/dashboard">Dashboard ({{ session.user.username or "User" }})</a>
+        <a class="btn btn-ghost" href="/logout">Log out</a>
+      {% else %}
+        <a class="btn btn-secondary" href="{{ invite_url }}" target="_blank" rel="noopener">Invite Bot</a>
+        <a class="btn btn-primary" href="/login">Login with Discord</a>
+      {% endif %}
+    </div>
+  </nav>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  <div id="toastBanner" class="toast" role="status" aria-live="polite"></div>
+  <footer class="footer">
+    RookieBot — Enterprise Discord Community Suite &bull;
+    <a href="/invite" target="_blank" rel="noopener">Invite Bot</a>
+    <a href="/support" target="_blank" rel="noopener">Support Server</a>
+    <a href="/terms">Terms</a>
+    <a href="/privacy">Privacy</a>
+    <a href="https://github.com/rk-ranjith0143/RookieBot" target="_blank" rel="noopener">GitHub</a>
+  </footer>
+  <script>
+    (function () {
+      var toastEl = document.getElementById("toastBanner");
+      function showToast(msg, isWarn) {
+        if (!toastEl) return;
+        toastEl.textContent = msg;
+        toastEl.style.borderColor = isWarn ? "var(--gold)" : "var(--green)";
+        toastEl.style.display = "block";
+        clearTimeout(toastEl._timer);
+        toastEl._timer = setTimeout(function () { toastEl.style.display = "none"; }, 3500);
+      }
+      document.querySelectorAll("form.async-save").forEach(function (form) {
+        form.addEventListener("submit", async function (ev) {
+          var needsReload = Array.from(form.querySelectorAll("select")).some(function (sel) {
+            return sel.value && sel.value.indexOf("__create__:") === 0;
+          });
+          if (needsReload || !window.fetch) return;
+          ev.preventDefault();
+          var btn = form.querySelector('button[type="submit"]');
+          if (btn) btn.disabled = true;
+          try {
+            var resp = await fetch(form.action, {
+              method: "POST",
+              body: new FormData(form),
+              headers: { "X-Requested-With": "fetch" }
+            });
+            if (resp.ok) {
+              var data = await resp.json().catch(function () { return {}; });
+              showToast(data.message || "✅ Settings saved!");
+            } else {
+              showToast("⚠️ Could not save settings (" + resp.status + ").", true);
+            }
+          } catch (err) {
+            form.submit();
+          } finally {
+            if (btn) btn.disabled = false;
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
+  <div>
+    <h2 style="margin:0;">Select a Server to Configure</h2>
+    <p class="muted" style="margin:4px 0 0;">
+      <span class="pill pill-green">Installed: {{ active_count }}</span>
+      <span class="pill pill-muted">Not Installed: {{ inactive_count }}</span>
+    </p>
+  </div>
+  {% if is_owner %}
+    <a class="btn btn-gold" href="/admin/servers">🖥️ All Installed Servers ({{ total_installed_count }})</a>
+  {% endif %}
+</div>
+
+<div class="grid">
+  {% if not guild_cards %}
+    <div class="card"><p>No servers found where you have Manage Server permission.</p></div>
+  {% else %}
+    {% for g in guild_cards %}
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+          <div class="guild-head">
+            <div class="guild-icon">
+              {% if g.icon %}
+                <img src="https://cdn.discordapp.com/icons/{{ g.id }}/{{ g.icon }}.png?size=128" alt="" />
+              {% else %}
+                {{ g.initials }}
+              {% endif %}
+            </div>
+            <h3>{{ g.name }}</h3>
+          </div>
+          {% if g.is_installed %}
+            <span class="pill pill-green">✅ Bot Installed</span>
+          {% else %}
+            <span class="pill pill-muted">Not Installed</span>
+          {% endif %}
+        </div>
+        <p class="muted" style="margin-bottom:14px;">
+          ID: <code>{{ g.id }}</code>
+          {% if g.is_installed and g.member_count %}
+            &bull; 👥 {{ "{:,}".format(g.member_count) }} members
+          {% endif %}
+        </p>
+        {% if g.is_installed %}
+          <a class="btn btn-primary" href="/dashboard/{{ g.id }}">⚙️ Manage Server</a>
+        {% else %}
+          <a class="btn btn-secondary" href="{{ g.invite_url }}" target="_blank" rel="noopener">➕ Add RookieBot</a>
+        {% endif %}
+      </div>
+    {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}

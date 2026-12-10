@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "macros.html" import user_chip %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
+  <div>
+    <a class="muted" href="/">← Back Home</a>
+    <h2 style="margin:6px 0 0;">🏆 {{ guild_name }} — Public Leaderboards</h2>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+    {% if counting_cfg %}
+      <span class="pill pill-green">🔢 Streak: {{ counting_cfg.current_count|int }} (Best: {{ counting_cfg.high_score|int }})</span>
+    {% else %}
+      <span class="pill pill-muted">Counting Not Configured</span>
+    {% endif %}
+    <a class="btn btn-primary" href="/dashboard/{{ gid }}">⚙️ Manage Server</a>
+  </div>
+</div>
+
+<form method="get" action="/leaderboard/{{ gid }}" style="display:flex;gap:8px;margin-bottom:18px;align-items:flex-start;">
+  <input type="search" name="q" value="{{ search_q }}" placeholder="🔍 Search member name or Discord ID..." style="margin-bottom:0;" />
+  <button type="submit" class="btn btn-secondary">Search</button>
+</form>
+
+<div class="grid">
+  <div class="card">
+    <h3>📈 Top 10 Leveling XP</h3>
+    {% if not xp_total %}
+      <p class="muted">No XP earned yet.</p>
+    {% elif not top_xp_rows %}
+      <p class="muted">No matching members for "{{ search_q }}".</p>
+    {% else %}
+      {% for row in top_xp_rows %}
+        <div class="toggle-row">
+          {{ user_chip(row.medal, row.uid, profiles) }}
+          <strong>Lv {{ row.level }} ({{ "{:,}".format(row.xp) }} XP)</strong>
+        </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h3>🪙 Top 10 Richest Members</h3>
+    {% if not eco_total %}
+      <p class="muted">No economy balances yet.</p>
+    {% elif not top_eco_rows %}
+      <p class="muted">No matching members for "{{ search_q }}".</p>
+    {% else %}
+      {% for row in top_eco_rows %}
+        <div class="toggle-row">
+          {{ user_chip(row.medal, row.uid, profiles) }}
+          <strong>🪙 {{ "{:,}".format(row.balance) }}</strong>
+        </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h3>🔢 Top 10 Counting Champions</h3>
+    {% if not cnt_total %}
+      <p class="muted">No counting stats yet.</p>
+    {% elif not top_cnt_rows %}
+      <p class="muted">No matching members for "{{ search_q }}".</p>
+    {% else %}
+      {% for row in top_cnt_rows %}
+        <div class="toggle-row">
+          {{ user_chip(row.medal, row.uid, profiles) }}
+          <strong>✅ {{ "{:,}".format(row.correct_counts) }} counts</strong>
+        </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h3>📨 Top 10 Server Inviters</h3>
+    {% if not inv_total %}
+      <p class="muted">No invites tracked yet.</p>
+    {% elif not top_inv_rows %}
+      <p class="muted">No matching members for "{{ search_q }}".</p>
+    {% else %}
+      {% for row in top_inv_rows %}
+        <div class="toggle-row">
+          {{ user_chip(row.medal, row.uid, profiles) }}
+          <strong>📨 {{ row.total }} invites</strong>
+        </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
