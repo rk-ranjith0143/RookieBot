@@ -30,6 +30,7 @@ class Economy(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="balance", description="Check your coin balance or view another member's wallet")
+    @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(member="Member whose balance you want to view (defaults to you)")
     async def balance(self, interaction: discord.Interaction, member: Optional[discord.Member] = None):
         target = member or interaction.user
@@ -53,6 +54,7 @@ class Economy(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="richest", description="View the Top 10 wealthiest members in this server")
+    @app_commands.checks.cooldown(1, 5.0, key=lambda i: (i.guild_id or 0, i.user.id))
     async def richest(self, interaction: discord.Interaction):
         guild = interaction.guild
         if not guild:
@@ -166,6 +168,7 @@ class Economy(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="coinflip", description="Gamble coins on a double-or-nothing coin flip")
+    @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(
         bet="Amount of coins to wager",
         choice="Heads or Tails",
@@ -229,6 +232,7 @@ class Economy(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="slots", description="Spin the 3-reel slot machine to win up to 10x your bet")
+    @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(bet="Amount of coins to wager")
     async def slots(self, interaction: discord.Interaction, bet: int):
         guild = interaction.guild
@@ -489,6 +493,7 @@ class Economy(commands.Cog):
             await interaction.response.send_message(f"❌ Shop item `#{item_id}` not found.", ephemeral=True)
 
     @app_commands.command(name="buy", description="Purchase an item from the server shop using your coins")
+    @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(item_id="The numeric ID of the item you want to buy")
     async def buy(self, interaction: discord.Interaction, item_id: int):
         if not interaction.guild:
@@ -520,6 +525,7 @@ class Economy(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="inventory", description="View your purchased items and perks")
+    @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(member="Member whose inventory you want to view (defaults to you)")
     async def inventory(self, interaction: discord.Interaction, member: Optional[discord.Member] = None):
         if not interaction.guild:

@@ -170,6 +170,7 @@ class Leveling(commands.Cog):
             )
 
     @app_commands.command(name="rank", description="Check your current level, XP, and server rank")
+    @app_commands.checks.cooldown(1, 5.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(member="Member whose rank you want to inspect (defaults to you)")
     async def rank(self, interaction: discord.Interaction, member: Optional[discord.Member] = None):
         """Display a member's level card."""
@@ -199,6 +200,7 @@ class Leveling(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="leaderboard", description="View the top 10 most active members by Level and XP")
+    @app_commands.checks.cooldown(1, 5.0, key=lambda i: (i.guild_id or 0, i.user.id))
     async def leaderboard(self, interaction: discord.Interaction):
         """Display the server XP leaderboard."""
         guild = interaction.guild

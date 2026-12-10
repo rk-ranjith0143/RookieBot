@@ -4,6 +4,7 @@ from db.core import (
     _CONFIG_CACHE,
     clear_caches,
     get_cache_stats,
+    get_db_file_size,
     _get_connection,
     resolve_db_paths,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "create_web_session",
     "delete_web_session",
     "get_cache_stats",
+    "get_db_file_size",
     "get_kv",
     "get_schema_version",
     "get_schema_version_sync",

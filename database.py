@@ -19,6 +19,7 @@ from db import (  # noqa: E402
     create_web_session,
     delete_web_session,
     get_cache_stats,
+    get_db_file_size,
     get_kv,
     get_schema_version,
     get_schema_version_sync,

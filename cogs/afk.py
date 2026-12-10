@@ -86,6 +86,8 @@ class AFK(commands.Cog):
 
                 target_afk = await get_user_afk(guild_id, member.id)
                 if target_afk:
+                    if len(self._missed_mentions) >= 4096:
+                        self._missed_mentions.clear()
                     bucket = self._missed_mentions.setdefault((guild_id, member.id), deque(maxlen=10))
                     clean_preview = (message.content or "[Attachment/Embed]").replace("\n", " ").strip()[:80]
                     bucket.append(
@@ -100,6 +102,8 @@ class AFK(commands.Cog):
                     cooldown_key = (message.channel.id, member.id)
                     last_alert = self._mention_cooldowns.get(cooldown_key, 0)
                     if now - last_alert > 10.0:
+                        if len(self._mention_cooldowns) >= 4096:
+                            self._mention_cooldowns.clear()
                         self._mention_cooldowns[cooldown_key] = now
                         since_ts = int(target_afk["afk_since"])
                         await message.reply(

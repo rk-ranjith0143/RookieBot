@@ -28,7 +28,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Syntax check
-        run: python -m compileall -q bot.py database.py db time_utils.py cogs web scripts test_bot.py
+        run: python -m compileall -q bot.py database.py db observability.py time_utils.py cogs web scripts test_bot.py
 
       - name: Run automated test suite
         run: python test_bot.py -v

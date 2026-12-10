@@ -18,6 +18,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 import database
 from cogs.reminders import parse_time_string
 from cogs.scheduler import format_schedule_cadence
+from observability import configure_logging
 from time_utils import TIMEZONE_PRESETS, compute_next_daily_timestamp, parse_clock_time, parse_timezone
 from web.discord_client import DiscordBotClient
 from web.security import (
@@ -266,6 +267,12 @@ class RookieWebDashboard:
             "# HELP rookiebot_http_requests_total Total HTTP requests handled by rookie-web",
             "# TYPE rookiebot_http_requests_total counter",
             f"rookiebot_http_requests_total {int(self._http_requests_total)}",
+            "# HELP rookiebot_db_size_bytes Size of SQLite database file on disk",
+            "# TYPE rookiebot_db_size_bytes gauge",
+            f"rookiebot_db_size_bytes {database.get_db_file_size()}",
+            "# HELP rookiebot_schema_version Current SQLite PRAGMA user_version schema version",
+            "# TYPE rookiebot_schema_version gauge",
+            f"rookiebot_schema_version {int(database.SCHEMA_VERSION)}",
         ]
         return web.Response(
             text="\n".join(lines) + "\n",
@@ -1183,6 +1190,7 @@ def create_app() -> web.Application:
 
 
 def main():
+    configure_logging("rookie-web")
     cfg = _get_config()
     port = int(cfg["port"])
     web.run_app(create_app(), host="0.0.0.0", port=port)

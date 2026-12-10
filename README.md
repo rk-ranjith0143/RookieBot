@@ -286,7 +286,10 @@ RookieBot/
 │   └── README.md        # Step-by-step Discord command tutorials (21 modules)
 ├── bot.py               # Main bot launcher and dynamic extension loader
 ├── database.py          # Asynchronous SQLite multi-tenant CRUD layer
-├── test_bot.py          # Comprehensive 118-test automated test suite
+├── observability.py     # Structured JSON logging, command metrics & error alerts
+├── scripts/
+│   └── backup_db.py     # Online WAL-safe SQLite snapshot & retention CLI
+├── test_bot.py          # Comprehensive 120-test automated test suite
 ├── ORACLE_WEB_SETUP.md  # Free DuckDNS HTTPS + Oracle Cloud Web Dashboard guide
 ├── MONETIZATION.md      # SaaS, Stripe, and B2B Retainer playbook
 ├── Dockerfile           # Optimized production container
@@ -307,7 +310,7 @@ The bot includes an automated unit test suite that validates all 31 Cogs, 91 sla
 python test_bot.py -v
 ```
 
-All 118 test cases pass with a 100% success rate:
+All 120 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
 - ✅ 91 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)

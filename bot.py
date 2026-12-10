@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import time
+import traceback
 from collections import deque
 from typing import Optional
 
@@ -13,15 +14,12 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 from database import get_kv, init_db, set_kv
+from observability import RUNTIME_METRICS, configure_logging, send_error_alert
 
 load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN")
 
-logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
-logger = logging.getLogger("rookiebot")
+logger = configure_logging("rookiebot")
 
 
 class RookieBot(commands.AutoShardedBot):
@@ -67,6 +65,10 @@ class RookieBot(commands.AutoShardedBot):
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
+    async def on_app_command_completion(self, interaction: discord.Interaction, command: app_commands.Command):
+        """Track successful slash command completions."""
+        RUNTIME_METRICS.record_command()
+
     async def on_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
         """Global slash command error handler with user-friendly guidance."""
         if isinstance(error, app_commands.MissingPermissions):
@@ -87,6 +89,21 @@ class RookieBot(commands.AutoShardedBot):
         elif isinstance(error, app_commands.CheckFailure):
             msg = "❌ You do not meet the requirements to run this command."
         else:
+            RUNTIME_METRICS.record_error()
+            cmd_name = interaction.command.qualified_name if interaction.command else "unknown"
+            guild_id = interaction.guild_id or 0
+            orig = getattr(error, "original", error)
+            tb = "".join(traceback.format_exception(type(orig), orig, orig.__traceback__))
+            logger.error("Unhandled slash error in /%s (guild=%s): %s\n%s", cmd_name, guild_id, orig, tb)
+            if self.http_session and not self.http_session.closed:
+                self.loop.create_task(
+                    send_error_alert(
+                        self.http_session,
+                        f"Unhandled Error in /{cmd_name} (Guild {guild_id})",
+                        tb,
+                        key=f"slash:{cmd_name}:{type(orig).__name__}",
+                    )
+                )
             msg = f"❌ An unexpected error occurred: `{error}`"
 
         try:
@@ -141,6 +158,7 @@ class RookieBot(commands.AutoShardedBot):
             perms = ", ".join(f"`{p}`" for p in error.missing_permissions)
             await ctx.send(f"❌ I am missing required permissions: {perms}")
             return
+        logger.error("Prefix command error in %s: %s", getattr(ctx.command, "name", "unknown"), error)
         await ctx.send(f"❌ Command error: `{error}`")
 
 

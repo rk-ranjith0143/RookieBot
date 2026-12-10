@@ -218,6 +218,7 @@ class Utility(commands.Cog):
         )
 
     @app_commands.command(name="roll", description="Roll a dice (default is 6 sides)")
+    @app_commands.checks.cooldown(1, 2.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(sides="Number of sides on the dice (e.g., 6, 20, 100)")
     async def roll(self, interaction: discord.Interaction, sides: int = 6):
         """Roll a dice with specified number of sides."""
@@ -228,6 +229,7 @@ class Utility(commands.Cog):
         await interaction.response.send_message(f"🎲 You rolled a **{result}** (1–{sides})")
 
     @app_commands.command(name="8ball", description="Ask the Magic 8-Ball a yes/no question")
+    @app_commands.checks.cooldown(1, 2.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(question="What do you want to ask the Magic 8-Ball?")
     async def eight_ball(self, interaction: discord.Interaction, question: str):
         """Classic Magic 8-Ball utility."""
@@ -259,6 +261,7 @@ class Utility(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="serverinfo", description="Display detailed information and statistics about this server")
+    @app_commands.checks.cooldown(1, 5.0, key=lambda i: (i.guild_id or 0, i.user.id))
     async def serverinfo(self, interaction: discord.Interaction):
         """Detailed server overview."""
         guild = interaction.guild
@@ -313,6 +316,7 @@ class Utility(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="userinfo", description="Display detailed information about a member or yourself")
+    @app_commands.checks.cooldown(1, 5.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(member="The member to inspect (defaults to you)")
     async def userinfo(self, interaction: discord.Interaction, member: Optional[discord.Member] = None):
         """User profile inspection."""
@@ -386,6 +390,7 @@ class Utility(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="avatar", description="View and download a user's avatar in high resolution")
+    @app_commands.checks.cooldown(1, 5.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.describe(user="The user whose avatar you want to view (defaults to you)")
     async def avatar(self, interaction: discord.Interaction, user: Optional[discord.User] = None):
         """Display avatar preview and direct download links."""
@@ -409,6 +414,7 @@ class Utility(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="snipe", description="View the most recently deleted message in this channel")
+    @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.guild_only()
     @app_commands.describe(index="Which recent deleted message to view (1 = most recent, up to 10)")
     async def snipe(self, interaction: discord.Interaction, index: int = 1):
@@ -441,6 +447,7 @@ class Utility(commands.Cog):
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="editsnipe", description="View the most recently edited message (before & after) in this channel")
+    @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id or 0, i.user.id))
     @app_commands.guild_only()
     @app_commands.describe(index="Which recent edited message to view (1 = most recent, up to 10)")
     async def editsnipe(self, interaction: discord.Interaction, index: int = 1):
@@ -491,6 +498,7 @@ class Utility(commands.Cog):
         return 0
 
     @app_commands.command(name="ping", description="Check RookieBot's live Discord WebSocket latency and uptime")
+    @app_commands.checks.cooldown(1, 3.0, key=lambda i: (i.guild_id or 0, i.user.id))
     async def slash_ping(self, interaction: discord.Interaction):
         """Slash command latency and uptime check."""
         latency_ms = self._get_latency_ms()
@@ -507,6 +515,7 @@ class Utility(commands.Cog):
         return _get_default_bot_urls()
 
     @app_commands.command(name="botinfo", description="View RookieBot's live statistics, uptime, and quick links")
+    @app_commands.checks.cooldown(1, 5.0, key=lambda i: (i.guild_id or 0, i.user.id))
     async def botinfo(self, interaction: discord.Interaction):
         """Display live bot telemetry and Invite/Dashboard/Wiki/Support link buttons."""
         latency_ms = self._get_latency_ms()

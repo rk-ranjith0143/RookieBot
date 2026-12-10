@@ -100,3 +100,12 @@ def get_cache_stats() -> Dict[str, int]:
             "misses": _CONFIG_CACHE.misses,
             "entries": len(_CONFIG_CACHE._store),
         }
+
+
+def get_db_file_size() -> int:
+    """Return the active SQLite database file size in bytes (0 if not created yet)."""
+    _, db_path = resolve_db_paths()
+    try:
+        return int(os.path.getsize(db_path))
+    except OSError:
+        return 0

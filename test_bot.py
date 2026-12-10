@@ -3572,6 +3572,80 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             save_json = await save_resp.json()
             self.assertTrue(save_json.get("ok"))
 
+    async def test_phase4_observability_cooldowns_and_hot_backup(self):
+        """Verify JSON logging, alert limiter, hot SQLite backups, slash cooldowns, and /metrics DB gauges."""
+        import json
+        import logging
+        import sqlite3
+        import time
+        import aiohttp.test_utils
+        from observability import ErrorAlertLimiter, JsonLogFormatter, RUNTIME_METRICS
+        from scripts.backup_db import create_backup
+        from web.app import RookieWebDashboard
+
+        # 1. JSON log formatting + alert rate limiter
+        fmt = JsonLogFormatter(service_name="test-svc")
+        rec = logging.LogRecord("rookiebot", logging.INFO, __file__, 1, "hello %s", ("world",), None)
+        parsed = json.loads(fmt.format(rec))
+        self.assertEqual(parsed["service"], "test-svc")
+        self.assertEqual(parsed["level"], "INFO")
+        self.assertEqual(parsed["msg"], "hello world")
+
+        limiter = ErrorAlertLimiter(cooldown_seconds=60.0)
+        self.assertTrue(limiter.should_send("err:a", now=100.0))
+        self.assertFalse(limiter.should_send("err:a", now=120.0))
+        self.assertTrue(limiter.should_send("err:a", now=170.0))
+
+        # 2. Hot online SQLite backup + retention pruning
+        await database.set_user_xp(556677, 101, 250)
+        backup_dir = os.path.join(self.temp_dir.name, "backups")
+        snap1 = create_backup(backup_dir=backup_dir, keep=2)
+        time.sleep(0.01)
+        snap2 = create_backup(backup_dir=backup_dir, keep=2)
+        time.sleep(0.01)
+        snap3 = create_backup(backup_dir=backup_dir, keep=2)
+        self.assertTrue(os.path.exists(snap3))
+        remaining = sorted(os.listdir(backup_dir))
+        self.assertEqual(len(remaining), 2)
+        self.assertNotIn(os.path.basename(snap1), remaining)
+        self.assertIn(os.path.basename(snap2), remaining)
+
+        conn = sqlite3.connect(snap3)
+        try:
+            ver = conn.execute("PRAGMA user_version").fetchone()[0]
+            self.assertEqual(ver, database.SCHEMA_VERSION)
+        finally:
+            conn.close()
+
+        # 3. DB file size & /metrics Prometheus DB gauges
+        self.assertGreater(database.get_db_file_size(), 0)
+        dash = RookieWebDashboard()
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            m_resp = await client.get("/metrics")
+            self.assertEqual(m_resp.status, 200)
+            m_txt = await m_resp.text()
+            self.assertIn("rookiebot_db_size_bytes", m_txt)
+            self.assertIn(f"rookiebot_schema_version {database.SCHEMA_VERSION}", m_txt)
+
+        # 4. Per-user slash command cooldown checks
+        RUNTIME_METRICS.record_command()
+        self.assertGreaterEqual(RUNTIME_METRICS.snapshot()["commands_total"], 1)
+        for cmd_name in ("coinflip", "slots", "rank", "serverinfo"):
+            cmd = self.bot.tree.get_command(cmd_name)
+            self.assertIsNotNone(cmd, f"Expected /{cmd_name} in tree")
+            self.assertGreaterEqual(len(cmd.checks), 1, f"Expected cooldown check on /{cmd_name}")
+
+        from types import SimpleNamespace
+        coinflip_cmd = self.bot.tree.get_command("coinflip")
+        inter = SimpleNamespace(
+            guild_id=123456,
+            user=SimpleNamespace(id=987654),
+            created_at=discord.utils.utcnow(),
+        )
+        self.assertTrue(await coinflip_cmd._check_can_run(inter))
+        with self.assertRaises(discord.app_commands.CommandOnCooldown):
+            await coinflip_cmd._check_can_run(inter)
+
 
 # Backward compatibility alias
 TestDiscordUtilityBot = TestRookieBot
