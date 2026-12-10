@@ -4,11 +4,77 @@ import time
 import sqlite3
 import asyncio
 import secrets
+import threading
 import contextlib
 from typing import Dict, Any, Optional, Tuple, List
 
 DB_DIR = os.path.join(os.path.dirname(__file__), "data")
 DB_PATH = os.path.join(DB_DIR, "bot.db")
+
+
+class _ConfigTTLCache:
+    """Thread-safe bounded TTL cache for hot per-guild SQLite configuration reads."""
+
+    def __init__(self, ttl_seconds: float = 10.0, maxsize: int = 4096):
+        self._ttl = ttl_seconds
+        self._maxsize = maxsize
+        self._lock = threading.Lock()
+        self._store: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
+        self.hits = 0
+        self.misses = 0
+
+    def get(self, key: Tuple[Any, ...]) -> Tuple[bool, Any]:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._store.get(key)
+            if entry is not None:
+                expires_at, val = entry
+                if now < expires_at:
+                    self.hits += 1
+                    return True, val
+                self._store.pop(key, None)
+            self.misses += 1
+            return False, None
+
+    def set(self, key: Tuple[Any, ...], value: Any):
+        now = time.monotonic()
+        with self._lock:
+            if len(self._store) >= self._maxsize:
+                # Evict expired entries first; clear only if still full.
+                expired = [k for k, (exp, _) in self._store.items() if now >= exp]
+                for k in expired:
+                    self._store.pop(k, None)
+                if len(self._store) >= self._maxsize:
+                    self._store.clear()
+            self._store[key] = (now + self._ttl, value)
+
+    def invalidate_guild(self, guild_id: int):
+        with self._lock:
+            stale = [k for k in self._store if len(k) >= 2 and k[1] == guild_id]
+            for k in stale:
+                self._store.pop(k, None)
+
+    def clear(self):
+        with self._lock:
+            self._store.clear()
+
+
+_CONFIG_CACHE = _ConfigTTLCache(ttl_seconds=10.0, maxsize=4096)
+
+
+def clear_caches():
+    """Clear all in-memory database read-through caches (e.g., on DB reset or tests)."""
+    _CONFIG_CACHE.clear()
+
+
+def get_cache_stats() -> Dict[str, int]:
+    """Return read-through cache hit/miss/size metrics for observability."""
+    with _CONFIG_CACHE._lock:
+        return {
+            "hits": _CONFIG_CACHE.hits,
+            "misses": _CONFIG_CACHE.misses,
+            "entries": len(_CONFIG_CACHE._store),
+        }
 
 
 @contextlib.contextmanager
@@ -614,7 +680,37 @@ def init_db_sync():
             """
         )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS bot_kv (
+                key TEXT PRIMARY KEY,
+                value TEXT,
+                updated_at REAL DEFAULT 0
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS web_sessions (
+                sid TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                expires_at REAL NOT NULL
+            )
+            """
+        )
+
+        for _idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_levels_rank ON user_levels(guild_id, level DESC, xp DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_timed_due ON timed_actions(action_type, expires_at)",
+            "CREATE INDEX IF NOT EXISTS idx_sched_due ON scheduled_messages(is_enabled, next_run_at)",
+            "CREATE INDEX IF NOT EXISTS idx_inf_guild_user ON infractions(guild_id, user_id, id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_ignored_lookup ON ignored_channels(guild_id, scope, channel_id)",
+        ):
+            conn.execute(_idx_sql)
+
         conn.commit()
+    clear_caches()
 
 
 async def init_db():
@@ -623,6 +719,11 @@ async def init_db():
 
 
 def _get_guild_settings_sync(guild_id: int) -> Dict[str, Any]:
+    cache_key = ("guild_settings", int(guild_id))
+    hit, cached = _CONFIG_CACHE.get(cache_key)
+    if hit:
+        return dict(cached)
+
     with _get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,))
@@ -638,7 +739,9 @@ def _get_guild_settings_sync(guild_id: int) -> Dict[str, Any]:
             conn.commit()
             cursor.execute("SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,))
             row = cursor.fetchone()
-        return dict(row)
+        data = dict(row)
+        _CONFIG_CACHE.set(cache_key, data)
+        return dict(data)
 
 
 async def get_guild_settings(guild_id: int) -> Dict[str, Any]:
@@ -675,6 +778,7 @@ def _update_guild_setting_sync(guild_id: int, key: str, value: Any):
         _get_guild_settings_sync(guild_id)
         conn.execute(query, (value, guild_id))
         conn.commit()
+    _CONFIG_CACHE.invalidate_guild(int(guild_id))
 
 
 async def update_guild_setting(guild_id: int, key: str, value: Any):
@@ -1664,6 +1768,7 @@ def _redeem_premium_key_sync(key_code: str, guild_id: int, user_id: int) -> Tupl
                 (expiry_str, guild_id),
             )
         conn.commit()
+        _CONFIG_CACHE.invalidate_guild(int(guild_id))
         return True, "✅ License redeemed successfully! Premium perks unlocked.", new_expiry
 
 
@@ -1678,6 +1783,7 @@ def _revoke_guild_premium_sync(guild_id: int):
             (guild_id,),
         )
         conn.commit()
+    _CONFIG_CACHE.invalidate_guild(int(guild_id))
 
 
 async def revoke_guild_premium(guild_id: int):
@@ -1698,6 +1804,7 @@ def _activate_guild_premium_sync(guild_id: int, expires_at: Optional[float] = No
             (int(guild_id), expiry_str),
         )
         conn.commit()
+    _CONFIG_CACHE.invalidate_guild(int(guild_id))
 
 
 async def activate_guild_premium(guild_id: int, expires_at: Optional[float] = None):
@@ -1773,6 +1880,8 @@ def _check_and_expire_premium_guilds_sync() -> List[int]:
                 expired_guild_ids,
             )
             conn.commit()
+            for gid in expired_guild_ids:
+                _CONFIG_CACHE.invalidate_guild(int(gid))
     return expired_guild_ids
 
 
@@ -1862,6 +1971,7 @@ def _add_autoresponder_sync(guild_id: int, trigger: str, response: str, is_exact
             (guild_id, trigger.strip().lower(), response.strip(), is_exact),
         )
         conn.commit()
+        _CONFIG_CACHE.invalidate_guild(int(guild_id))
         return cursor.lastrowid
 
 
@@ -1870,13 +1980,19 @@ async def add_autoresponder(guild_id: int, trigger: str, response: str, is_exact
 
 
 def _get_autoresponders_sync(guild_id: int) -> List[Dict[str, Any]]:
+    cache_key = ("autoresponders", int(guild_id))
+    hit, cached = _CONFIG_CACHE.get(cache_key)
+    if hit:
+        return [dict(r) for r in cached]
     with _get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
             "SELECT * FROM autoresponders WHERE guild_id = ? ORDER BY id ASC",
             (guild_id,),
         )
-        return [dict(row) for row in cursor.fetchall()]
+        rows = [dict(row) for row in cursor.fetchall()]
+        _CONFIG_CACHE.set(cache_key, rows)
+        return [dict(r) for r in rows]
 
 
 async def get_autoresponders(guild_id: int) -> List[Dict[str, Any]]:
@@ -1891,6 +2007,7 @@ def _delete_autoresponder_sync(guild_id: int, responder_id: int) -> bool:
             (guild_id, responder_id),
         )
         conn.commit()
+        _CONFIG_CACHE.invalidate_guild(int(guild_id))
         return cursor.rowcount > 0
 
 
@@ -2591,6 +2708,7 @@ def _add_bad_word_sync(guild_id: int, word: str, added_by: int) -> bool:
             (guild_id, clean, added_by, time.time()),
         )
         conn.commit()
+        _CONFIG_CACHE.invalidate_guild(int(guild_id))
         return cursor.rowcount > 0
 
 
@@ -2607,6 +2725,7 @@ def _remove_bad_word_sync(guild_id: int, word: str) -> bool:
             (guild_id, clean),
         )
         conn.commit()
+        _CONFIG_CACHE.invalidate_guild(int(guild_id))
         return cursor.rowcount > 0
 
 
@@ -2615,13 +2734,19 @@ async def remove_bad_word(guild_id: int, word: str) -> bool:
 
 
 def _get_bad_words_sync(guild_id: int) -> List[str]:
+    cache_key = ("bad_words", int(guild_id))
+    hit, cached = _CONFIG_CACHE.get(cache_key)
+    if hit:
+        return list(cached)
     with _get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
             "SELECT word FROM automod_badwords WHERE guild_id = ? ORDER BY word ASC",
             (guild_id,),
         )
-        return [row["word"] for row in cursor.fetchall()]
+        words = [row["word"] for row in cursor.fetchall()]
+        _CONFIG_CACHE.set(cache_key, words)
+        return list(words)
 
 
 async def get_bad_words(guild_id: int) -> List[str]:
@@ -3938,6 +4063,7 @@ def _set_ignored_channel_sync(guild_id: int, channel_id: int, scope: str, ignore
                 (guild_id, channel_id, clean_scope),
             )
         conn.commit()
+    _CONFIG_CACHE.invalidate_guild(int(guild_id))
 
 
 async def set_ignored_channel(guild_id: int, channel_id: int, scope: str, ignored: bool = True):
@@ -3945,6 +4071,10 @@ async def set_ignored_channel(guild_id: int, channel_id: int, scope: str, ignore
 
 
 def _get_ignored_channels_sync(guild_id: int, scope: Optional[str] = None) -> List[Dict[str, Any]]:
+    cache_key = ("ignored_channels", int(guild_id), scope.strip().lower() if scope else None)
+    hit, cached = _CONFIG_CACHE.get(cache_key)
+    if hit:
+        return [dict(r) for r in cached]
     with _get_connection() as conn:
         if scope:
             rows = conn.execute(
@@ -3956,7 +4086,9 @@ def _get_ignored_channels_sync(guild_id: int, scope: Optional[str] = None) -> Li
                 "SELECT guild_id, channel_id, scope FROM ignored_channels WHERE guild_id = ? ORDER BY scope ASC, channel_id ASC",
                 (guild_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        res = [dict(r) for r in rows]
+        _CONFIG_CACHE.set(cache_key, res)
+        return [dict(r) for r in res]
 
 
 async def get_ignored_channels(guild_id: int, scope: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -3964,12 +4096,19 @@ async def get_ignored_channels(guild_id: int, scope: Optional[str] = None) -> Li
 
 
 def _is_channel_ignored_sync(guild_id: int, channel_id: int, scope: str) -> bool:
+    clean_scope = scope.strip().lower()
+    cache_key = ("is_ignored", int(guild_id), int(channel_id), clean_scope)
+    hit, cached = _CONFIG_CACHE.get(cache_key)
+    if hit:
+        return bool(cached)
     with _get_connection() as conn:
         row = conn.execute(
             "SELECT 1 FROM ignored_channels WHERE guild_id = ? AND channel_id = ? AND scope = ?",
-            (guild_id, channel_id, scope.strip().lower()),
+            (guild_id, channel_id, clean_scope),
         ).fetchone()
-        return row is not None
+        res = row is not None
+        _CONFIG_CACHE.set(cache_key, res)
+        return res
 
 
 async def is_channel_ignored(guild_id: int, channel_id: int, scope: str) -> bool:
@@ -4094,10 +4233,99 @@ def _import_guild_config_sync(guild_id: int, data: Dict[str, Any]):
         _set_starboard_settings_sync(
             guild_id, int(sb_in["channel_id"]), threshold=thresh, is_enabled=1 if sb_in.get("is_enabled", 1) else 0
         )
+    _CONFIG_CACHE.invalidate_guild(int(guild_id))
 
 
 async def import_guild_config(guild_id: int, data: Dict[str, Any]):
     await asyncio.to_thread(_import_guild_config_sync, guild_id, data)
+
+
+# ---------------------------------------------------------------------------
+# Bot Metadata KV & Server-Side Web Sessions
+# ---------------------------------------------------------------------------
+
+def _get_kv_sync(key: str) -> Optional[str]:
+    with _get_connection() as conn:
+        row = conn.execute("SELECT value FROM bot_kv WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+
+async def get_kv(key: str) -> Optional[str]:
+    return await asyncio.to_thread(_get_kv_sync, key)
+
+
+def _set_kv_sync(key: str, value: str):
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_kv (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (key, value, time.time()),
+        )
+        conn.commit()
+
+
+async def set_kv(key: str, value: str):
+    await asyncio.to_thread(_set_kv_sync, key, value)
+
+
+def _create_web_session_sync(payload: Dict[str, Any], ttl_seconds: int = 86400 * 7) -> str:
+    sid = secrets.token_urlsafe(32)
+    now = time.time()
+    expires_at = now + ttl_seconds
+    p_json = json.dumps(payload, separators=(",", ":"))
+    with _get_connection() as conn:
+        conn.execute("DELETE FROM web_sessions WHERE expires_at <= ?", (now,))
+        conn.execute(
+            "INSERT INTO web_sessions (sid, payload_json, expires_at) VALUES (?, ?, ?)",
+            (sid, p_json, expires_at),
+        )
+        conn.commit()
+    return sid
+
+
+async def create_web_session(payload: Dict[str, Any], ttl_seconds: int = 86400 * 7) -> str:
+    return await asyncio.to_thread(_create_web_session_sync, payload, ttl_seconds)
+
+
+def _get_web_session_sync(sid: str) -> Optional[Dict[str, Any]]:
+    if not sid:
+        return None
+    now = time.time()
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT payload_json, expires_at FROM web_sessions WHERE sid = ?",
+            (sid,),
+        ).fetchone()
+        if not row:
+            return None
+        if float(row["expires_at"]) <= now:
+            conn.execute("DELETE FROM web_sessions WHERE sid = ?", (sid,))
+            conn.commit()
+            return None
+        try:
+            data = json.loads(row["payload_json"])
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+
+async def get_web_session(sid: str) -> Optional[Dict[str, Any]]:
+    return await asyncio.to_thread(_get_web_session_sync, sid)
+
+
+def _delete_web_session_sync(sid: str):
+    if not sid:
+        return
+    with _get_connection() as conn:
+        conn.execute("DELETE FROM web_sessions WHERE sid = ?", (sid,))
+        conn.commit()
+
+
+async def delete_web_session(sid: str):
+    await asyncio.to_thread(_delete_web_session_sync, sid)
 
 
 

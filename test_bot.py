@@ -48,6 +48,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
         self.temp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         database.DB_DIR = self.temp_dir.name
         database.DB_PATH = os.path.join(self.temp_dir.name, "test_bot.db")
+        database.clear_caches()
         await database.init_db()
 
         # Initialize mock bot instance
@@ -61,6 +62,12 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
                 await self.bot.load_extension(f"cogs.{filename[:-3]}")
 
     async def asyncTearDown(self):
+        try:
+            sess = getattr(self.bot, "http_session", None)
+            if sess and not sess.closed:
+                await sess.close()
+        except Exception:
+            pass
         try:
             self.temp_dir.cleanup()
         except Exception:
@@ -3391,6 +3398,108 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(restored_gs["anti_invite"], 0)
             self.assertIn("scamlink", await database.get_bad_words(445566))
             self.assertTrue(any(r["level"] == 5 and r["role_id"] == 81001 for r in await database.get_level_roles(445566)))
+
+    async def test_db_ttl_cache_kv_and_sharded_bot_features(self):
+        """Verify TTL config caching + write invalidation, KV tree hash, AutoShardedBot, and AutoMod->Leveling gate."""
+        from cogs.automod import SPAM_TRACKER, _record_window_event
+
+        self.assertIsInstance(self.bot, discord.ext.commands.AutoShardedBot)
+        self.assertGreater(len(self.bot._compute_command_tree_hash()), 16)
+
+        await database.set_kv("cmd_tree_hash", "abc123")
+        self.assertEqual(await database.get_kv("cmd_tree_hash"), "abc123")
+
+        # TTL cache hits and write invalidation
+        before_stats = database.get_cache_stats()
+        await database.get_guild_settings(778899)
+        await database.get_guild_settings(778899)
+        after_stats = database.get_cache_stats()
+        self.assertGreater(after_stats["hits"], before_stats["hits"])
+
+        await database.update_guild_setting(778899, "anti_invite", 0)
+        updated_gs = await database.get_guild_settings(778899)
+        self.assertEqual(updated_gs["anti_invite"], 0)
+
+        # Guild-scoped spam tracker separation
+        SPAM_TRACKER.clear()
+        self.assertEqual(_record_window_event(SPAM_TRACKER, (101, 555), 100.0, 5.0), 1)
+        self.assertEqual(_record_window_event(SPAM_TRACKER, (202, 555), 100.0, 5.0), 1)
+
+        # Blocked message by AutoMod short-circuits Leveling XP
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 778898
+        guild.owner_id = 999
+        ch = MagicMock(spec=discord.TextChannel)
+        ch.id = 888777
+        ch.send = AsyncMock()
+        member = MagicMock(spec=discord.Member)
+        member.id = 445511
+        member.bot = False
+        member.guild = guild
+        member.mention = "@Spammer"
+        member.guild_permissions = discord.Permissions.none()
+
+        msg = MagicMock(spec=discord.Message)
+        msg.id = 999888777
+        msg.guild = guild
+        msg.channel = ch
+        msg.author = member
+        msg.content = "Check https://discord.gg/spammer"
+        msg.delete = AsyncMock()
+
+        automod_cog = self.bot.get_cog("AutoMod")
+        lvl_cog = self.bot.get_cog("Leveling")
+        await automod_cog.on_message(msg)
+        self.assertTrue(self.bot.is_message_blocked(msg.id))
+        await lvl_cog.on_message(msg)
+        _, _, xp_val, _ = await database.get_user_level_data(guild.id, member.id)
+        self.assertEqual(xp_val, 0)
+
+    async def test_web_server_sessions_prometheus_metrics_and_ratelimit(self):
+        """Verify server-side SQLite web sessions, Prometheus /metrics endpoint, and IP rate-limit guard."""
+        import aiohttp.test_utils
+        from unittest.mock import patch
+        from web.app import RookieWebDashboard, SESSION_COOKIE_NAME, sign_payload, _get_config
+
+        cfg = _get_config()
+        sid = await database.create_web_session(
+            {
+                "user": {"id": "111", "username": "Owner"},
+                "guilds": [{"id": "445566", "name": "Test Guild", "icon": None}],
+                "csrf": "csrf_tok_srv",
+            },
+            ttl_seconds=3600,
+        )
+        cookie_val = sign_payload({"sid": sid}, cfg["session_secret"])
+        await database.save_bot_telemetry(guild_count=15, user_count=1200, command_count=91, started_at=1000.0)
+        await database.sync_bot_guilds(
+            [{"guild_id": 445566, "name": "Test Guild", "member_count": 50, "owner_id": 111}]
+        )
+
+        dash = RookieWebDashboard()
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: cookie_val})
+            dash_resp = await client.get("/dashboard")
+            self.assertEqual(dash_resp.status, 200)
+            self.assertIn("Test Guild", await dash_resp.text())
+
+            metrics_resp = await client.get("/metrics")
+            self.assertEqual(metrics_resp.status, 200)
+            metrics_txt = await metrics_resp.text()
+            self.assertIn("rookiebot_guilds 15", metrics_txt)
+            self.assertIn("rookiebot_db_cache_hits", metrics_txt)
+            self.assertIn("rookiebot_http_requests_total", metrics_txt)
+
+            # Logout invalidates server-side session in SQLite
+            await client.get("/logout", allow_redirects=False)
+            self.assertIsNone(await database.get_web_session(sid))
+
+            # Rate-limit guard triggers 429 when exceeded
+            dash._rate_buckets.clear()
+            with patch.dict(os.environ, {"WEB_RATE_LIMIT_MAX": "2"}, clear=False):
+                self.assertEqual((await client.get("/")).status, 200)
+                self.assertEqual((await client.get("/")).status, 200)
+                self.assertEqual((await client.get("/")).status, 429)
 
 
 # Backward compatibility alias

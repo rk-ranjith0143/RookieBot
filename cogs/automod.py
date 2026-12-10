@@ -31,6 +31,19 @@ RAID_ALERT_COOLDOWNS = {}
 MAX_MENTIONS = 5
 RAID_JOIN_THRESHOLD = 5
 RAID_WINDOW_SECONDS = 10.0
+MAX_TRACKER_KEYS = 5000
+
+
+def _record_window_event(tracker: dict, key, now: float, window_sec: float) -> int:
+    """Append timestamp under key within sliding window and prune stale keys when large."""
+    recent = [t for t in tracker[key] if now - t < window_sec]
+    recent.append(now)
+    tracker[key] = recent
+    if len(tracker) > MAX_TRACKER_KEYS:
+        stale = [k for k, ts_list in tracker.items() if not ts_list or (now - ts_list[-1] >= window_sec)]
+        for k in stale:
+            tracker.pop(k, None)
+    return len(recent)
 
 
 def find_blacklisted_word(content: str, words: List[str]) -> Optional[str]:
@@ -265,6 +278,16 @@ class AutoMod(commands.Cog):
     # Listeners
     # -----------------------------------------------------------------------
 
+    async def _delete_and_warn(self, message: discord.Message, warning_text: str):
+        """Mark message blocked, delete it, and post a self-destructing warning."""
+        if hasattr(self.bot, "mark_message_blocked"):
+            self.bot.mark_message_blocked(message.id)
+        try:
+            await message.delete()
+            await message.channel.send(warning_text, delete_after=5.0)
+        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+            pass
+
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """Detect rapid join raids and temporarily contain raid accounts."""
@@ -277,11 +300,9 @@ class AutoMod(commands.Cog):
             return
 
         now = time.time()
-        recent_joins = [t for t in JOIN_TRACKER[guild.id] if now - t < RAID_WINDOW_SECONDS]
-        recent_joins.append(now)
-        JOIN_TRACKER[guild.id] = recent_joins
+        join_count = _record_window_event(JOIN_TRACKER, guild.id, now, RAID_WINDOW_SECONDS)
 
-        if len(recent_joins) >= RAID_JOIN_THRESHOLD:
+        if join_count >= RAID_JOIN_THRESHOLD:
             if guild.me and guild.me.guild_permissions.moderate_members and guild.me.top_role > member.top_role:
                 try:
                     await member.timeout(
@@ -293,6 +314,8 @@ class AutoMod(commands.Cog):
 
             last_alert = RAID_ALERT_COOLDOWNS.get(guild.id, 0.0)
             if now - last_alert > 30.0:
+                if len(RAID_ALERT_COOLDOWNS) > MAX_TRACKER_KEYS:
+                    RAID_ALERT_COOLDOWNS.clear()
                 RAID_ALERT_COOLDOWNS[guild.id] = now
                 log_cid = settings.get("mod_log_channel_id")
                 if log_cid:
@@ -301,7 +324,7 @@ class AutoMod(commands.Cog):
                         embed = discord.Embed(
                             title="🚨 Anti-Raid Alert Triggered",
                             description=(
-                                f"Detected **{len(recent_joins)} joins within {int(RAID_WINDOW_SECONDS)} seconds**!\n"
+                                f"Detected **{join_count} joins within {int(RAID_WINDOW_SECONDS)} seconds**!\n"
                                 f"Incoming join {member.mention} (`{member.id}`) has been placed on a **10-minute containment timeout**."
                             ),
                             color=discord.Color.dark_red(),
@@ -327,15 +350,10 @@ class AutoMod(commands.Cog):
 
             # 1. Anti-Invite Links
             if settings.get("anti_invite", 1) and INVITE_REGEX.search(message.content):
-                try:
-                    await message.delete()
-                    warn = await message.channel.send(
-                        f"⚠️ {author.mention}, posting external Discord invite links is not allowed!",
-                    )
-                    await asyncio.sleep(5)
-                    await warn.delete()
-                except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-                    pass
+                await self._delete_and_warn(
+                    message,
+                    f"⚠️ {author.mention}, posting external Discord invite links is not allowed!",
+                )
                 return
 
             # 2. Custom Word Blacklist Filter
@@ -343,15 +361,10 @@ class AutoMod(commands.Cog):
                 bad_words = await get_bad_words(message.guild.id)
                 matched = find_blacklisted_word(message.content, bad_words)
                 if matched:
-                    try:
-                        await message.delete()
-                        warn = await message.channel.send(
-                            f"⚠️ {author.mention}, your message contained a restricted word or phrase.",
-                        )
-                        await asyncio.sleep(5)
-                        await warn.delete()
-                    except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-                        pass
+                    await self._delete_and_warn(
+                        message,
+                        f"⚠️ {author.mention}, your message contained a restricted word or phrase.",
+                    )
                     return
 
             # 3. Anti-Mass Mentions
@@ -361,33 +374,27 @@ class AutoMod(commands.Cog):
                     message.mention_everyone and not author.guild_permissions.mention_everyone
                 )
                 if mention_count >= MAX_MENTIONS or has_unauthorized_everyone:
-                    try:
-                        await message.delete()
-                        warn = await message.channel.send(
-                            f"⚠️ {author.mention}, mass mentions and spam pings are prohibited!",
-                        )
-                        await asyncio.sleep(5)
-                        await warn.delete()
-                    except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-                        pass
+                    await self._delete_and_warn(
+                        message,
+                        f"⚠️ {author.mention}, mass mentions and spam pings are prohibited!",
+                    )
                     return
 
-            # 4. Anti-Spam / Flood Detection
+            # 4. Anti-Spam / Flood Detection (guild-scoped + bounded)
             if settings.get("anti_spam", 1):
                 now = time.time()
-                user_times = SPAM_TRACKER[author.id]
-                valid_times = [t for t in user_times if now - t < 5.0]
-                valid_times.append(now)
-                SPAM_TRACKER[author.id] = valid_times
-                msg_count = len(valid_times)
+                msg_count = _record_window_event(SPAM_TRACKER, (message.guild.id, author.id), now, 5.0)
 
                 if msg_count > 5:
+                    if hasattr(self.bot, "mark_message_blocked"):
+                        self.bot.mark_message_blocked(message.id)
                     try:
                         await message.delete()
                     except (discord.Forbidden, discord.NotFound, discord.HTTPException):
                         pass
 
                     guild = message.guild
+                    warn_text = f"⚠️ {author.mention}, please slow down! You are sending messages too quickly."
                     if (
                         msg_count >= 8
                         and guild.me.guild_permissions.moderate_members
@@ -398,21 +405,12 @@ class AutoMod(commands.Cog):
                                 datetime.timedelta(minutes=1),
                                 reason="Auto-Mod: Automated message spam / flood protection",
                             )
-                            warn = await message.channel.send(
-                                f"⏳ {author.mention} was placed on a 1-minute timeout for spamming.",
-                            )
+                            warn_text = f"⏳ {author.mention} was placed on a 1-minute timeout for spamming."
                         except (discord.Forbidden, discord.HTTPException):
-                            warn = await message.channel.send(
-                                f"⚠️ {author.mention}, please slow down! You are sending messages too quickly.",
-                            )
-                    else:
-                        warn = await message.channel.send(
-                            f"⚠️ {author.mention}, please slow down! You are sending messages too quickly.",
-                        )
+                            pass
 
-                    await asyncio.sleep(5)
                     try:
-                        await warn.delete()
+                        await message.channel.send(warn_text, delete_after=5.0)
                     except (discord.Forbidden, discord.NotFound, discord.HTTPException):
                         pass
                     return

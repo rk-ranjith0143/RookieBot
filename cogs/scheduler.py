@@ -1,5 +1,9 @@
+import asyncio
+import logging
 import time
 from typing import Optional
+
+logger = logging.getLogger("rookiebot.scheduler")
 
 import discord
 from discord import app_commands
@@ -50,12 +54,9 @@ class Scheduler(commands.Cog):
         if not self.scheduler_loop.is_running():
             self.scheduler_loop.start()
 
-    @tasks.loop(seconds=30.0)
-    async def scheduler_loop(self):
-        """Poll SQLite for due recurring announcements and post them."""
-        now = time.time()
-        due_items = await database.get_due_scheduled_messages(now)
-        for item in due_items:
+    async def _dispatch_schedule(self, item: dict, now: float, sem: asyncio.Semaphore):
+        """Advance next_run_at and send one due scheduled announcement under bounded concurrency."""
+        async with sem:
             interval = max(60, int(item["interval_seconds"]))
             if item.get("daily_time"):
                 tz_name = item.get("timezone") or "UTC"
@@ -74,10 +75,10 @@ class Scheduler(commands.Cog):
                 try:
                     channel = await self.bot.fetch_channel(item["channel_id"])
                 except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                    continue
+                    return
 
             if not channel:
-                continue
+                return
 
             embed = discord.Embed(
                 title=item.get("title") or "📢 Scheduled Announcement",
@@ -88,8 +89,18 @@ class Scheduler(commands.Cog):
             embed.set_footer(text=f"Schedule #{item['id']} • {format_schedule_cadence(item)}")
             try:
                 await channel.send(embed=embed)
-            except (discord.Forbidden, discord.HTTPException):
-                pass
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                logger.warning("Failed to send schedule #%s: %s", item.get("id"), exc)
+
+    @tasks.loop(seconds=30.0)
+    async def scheduler_loop(self):
+        """Poll SQLite for due recurring announcements and dispatch them concurrently."""
+        now = time.time()
+        due_items = await database.get_due_scheduled_messages(now)
+        if not due_items:
+            return
+        sem = asyncio.Semaphore(5)
+        await asyncio.gather(*(self._dispatch_schedule(item, now, sem) for item in due_items))
 
     @scheduler_loop.before_loop
     async def before_scheduler_loop(self):

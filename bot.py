@@ -1,21 +1,37 @@
+import hashlib
+import json
+import logging
 import os
 import time
+from collections import deque
+from typing import Optional
+
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 
-from database import init_db
+from database import get_kv, init_db, set_kv
 
 load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN")
 
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("rookiebot")
 
-class RookieBot(commands.Bot):
+
+class RookieBot(commands.AutoShardedBot):
     """Rookie - All-in-One Discord Utility & Community Bot."""
 
     def __init__(self):
         self.started_at = time.time()
+        self.http_session: Optional[aiohttp.ClientSession] = None
+        self._blocked_messages: deque = deque(maxlen=2048)
+
         intents = discord.Intents.default()
         intents.message_content = True
         intents.members = True
@@ -25,13 +41,31 @@ class RookieBot(commands.Bot):
             name="over your server | /premium",
         )
 
+        member_cache_flags = discord.MemberCacheFlags(joined=True, voice=True)
+
         super().__init__(
             command_prefix="!",
             intents=intents,
             activity=activity,
             help_command=None,
+            member_cache_flags=member_cache_flags,
+            max_messages=250,
         )
         self.tree.error(self.on_app_command_error)
+
+    def mark_message_blocked(self, message_id: int):
+        """Record a message ID intercepted by AutoMod so downstream listeners skip it."""
+        self._blocked_messages.append(int(message_id))
+
+    def is_message_blocked(self, message_id: int) -> bool:
+        """Check whether a message ID was already flagged/deleted by AutoMod."""
+        return int(message_id) in self._blocked_messages
+
+    def _compute_command_tree_hash(self) -> str:
+        """Compute deterministic SHA-256 of current app command definitions."""
+        payload = [cmd.to_dict(self.tree) for cmd in sorted(self.tree.get_commands(), key=lambda c: c.name)]
+        raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     async def on_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
         """Global slash command error handler with user-friendly guidance."""
@@ -65,8 +99,10 @@ class RookieBot(commands.Bot):
 
     async def setup_hook(self):
         """Asynchronous initialization hook called before the bot connects."""
-        # Initialize persistent multi-tenant database
+        # Initialize persistent multi-tenant database & shared HTTP client session
         await init_db()
+        if self.http_session is None or self.http_session.closed:
+            self.http_session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12))
 
         cogs_dir = os.path.join(os.path.dirname(__file__), "cogs")
         for filename in sorted(os.listdir(cogs_dir)):
@@ -74,12 +110,24 @@ class RookieBot(commands.Bot):
                 extension = f"cogs.{filename[:-3]}"
                 try:
                     await self.load_extension(extension)
-                    print(f"Loaded extension: {extension}")
+                    logger.info("Loaded extension: %s", extension)
                 except Exception as e:
-                    print(f"Failed to load extension {extension}: {e}")
+                    logger.exception("Failed to load extension %s: %s", extension, e)
 
-        await self.tree.sync()
-        print("Rookie slash commands synced successfully!")
+        current_hash = self._compute_command_tree_hash()
+        prev_hash = await get_kv("cmd_tree_hash")
+        force_sync = os.getenv("FORCE_COMMAND_SYNC", "").strip() in ("1", "true", "yes")
+        if force_sync or current_hash != prev_hash:
+            await self.tree.sync()
+            await set_kv("cmd_tree_hash", current_hash)
+            logger.info("Synced slash command tree (%s)", current_hash[:12])
+        else:
+            logger.info("Slash command tree unchanged (%s); skipping redundant global sync.", current_hash[:12])
+
+    async def close(self):
+        if self.http_session and not self.http_session.closed:
+            await self.http_session.close()
+        await super().close()
 
     async def on_command_error(self, ctx: commands.Context, error: commands.CommandError):
         """Handle prefix command errors cleanly without noisy tracebacks on unknown words."""

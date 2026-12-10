@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -6,6 +7,7 @@ import json
 import os
 import secrets
 import time
+from collections import deque
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 
@@ -383,7 +385,9 @@ class RookieWebDashboard:
     """Lightweight aiohttp web dashboard backed by Discord OAuth2 and shared SQLite."""
 
     def __init__(self):
-        self.app = web.Application()
+        self._http_requests_total = 0
+        self._rate_buckets: Dict[str, deque] = {}
+        self.app = web.Application(middlewares=[self._request_middleware])
         self.http: Optional[aiohttp.ClientSession] = None
         self._api_cache: Dict[str, tuple[float, Any]] = {}
         self.app.on_startup.append(self._on_startup)
@@ -399,6 +403,7 @@ class RookieWebDashboard:
                 web.get("/terms", self.terms_page),
                 web.get("/privacy", self.privacy_page),
                 web.get("/health", self.health),
+                web.get("/metrics", self.metrics),
                 web.get("/api/stats", self.api_stats),
                 web.post("/webhooks/topgg", self.topgg_webhook),
                 web.get("/login", self.login),
@@ -433,9 +438,33 @@ class RookieWebDashboard:
         if self.http and not self.http.closed:
             await self.http.close()
 
-    def _get_session(self, request: web.Request, cfg: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    @web.middleware
+    async def _request_middleware(self, request: web.Request, handler):
+        """Track request count and apply bounded sliding-window rate limiting per client IP."""
+        self._http_requests_total += 1
+        max_req = int(os.getenv("WEB_RATE_LIMIT_MAX", "180") or 180)
+        if max_req > 0 and request.path not in ("/health", "/metrics"):
+            ip = (request.headers.get("CF-Connecting-IP") or request.remote or "local").split(",")[0].strip()
+            now = time.monotonic()
+            if len(self._rate_buckets) >= 4096:
+                self._rate_buckets.clear()
+            bucket = self._rate_buckets.setdefault(ip, deque(maxlen=max_req + 5))
+            while bucket and (now - bucket[0]) >= 60.0:
+                bucket.popleft()
+            if len(bucket) >= max_req:
+                return web.Response(text="Too Many Requests. Please slow down.", status=429)
+            bucket.append(now)
+        return await handler(request)
+
+    async def _get_session(self, request: web.Request, cfg: Dict[str, str]) -> Optional[Dict[str, Any]]:
         cookie_val = request.cookies.get(SESSION_COOKIE_NAME)
-        return verify_payload(cookie_val, cfg["session_secret"])
+        payload = verify_payload(cookie_val, cfg["session_secret"])
+        if not payload:
+            return None
+        sid = payload.get("sid")
+        if isinstance(sid, str) and sid:
+            return await database.get_web_session(sid)
+        return payload
 
     async def _discord_bot_get(self, path: str, cfg: Dict[str, str], ttl: float = 30.0) -> Optional[Any]:
         now = time.monotonic()
@@ -609,6 +638,44 @@ class RookieWebDashboard:
     async def health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "service": "rookie-web"})
 
+    async def metrics(self, request: web.Request) -> web.Response:
+        """Expose Prometheus text-format metrics for telemetry, cache efficiency, and web traffic."""
+        telemetry = await database.get_bot_telemetry() or {}
+        cache_stats = database.get_cache_stats()
+        started_at = float(telemetry.get("started_at") or 0)
+        uptime_sec = max(0, int(time.time() - started_at)) if started_at > 0 else 0
+        lines = [
+            "# HELP rookiebot_guilds Connected Discord servers",
+            "# TYPE rookiebot_guilds gauge",
+            f"rookiebot_guilds {int(telemetry.get('guild_count') or 0)}",
+            "# HELP rookiebot_users Total members across connected servers",
+            "# TYPE rookiebot_users gauge",
+            f"rookiebot_users {int(telemetry.get('user_count') or 0)}",
+            "# HELP rookiebot_commands Registered top-level slash commands",
+            "# TYPE rookiebot_commands gauge",
+            f"rookiebot_commands {int(telemetry.get('command_count') or 91)}",
+            "# HELP rookiebot_uptime_seconds Bot process uptime in seconds",
+            "# TYPE rookiebot_uptime_seconds gauge",
+            f"rookiebot_uptime_seconds {uptime_sec}",
+            "# HELP rookiebot_db_cache_hits SQLite read-through cache hits",
+            "# TYPE rookiebot_db_cache_hits counter",
+            f"rookiebot_db_cache_hits {int(cache_stats.get('hits', 0))}",
+            "# HELP rookiebot_db_cache_misses SQLite read-through cache misses",
+            "# TYPE rookiebot_db_cache_misses counter",
+            f"rookiebot_db_cache_misses {int(cache_stats.get('misses', 0))}",
+            "# HELP rookiebot_db_cache_entries Active cached config entries",
+            "# TYPE rookiebot_db_cache_entries gauge",
+            f"rookiebot_db_cache_entries {int(cache_stats.get('entries', 0))}",
+            "# HELP rookiebot_http_requests_total Total HTTP requests handled by rookie-web",
+            "# TYPE rookiebot_http_requests_total counter",
+            f"rookiebot_http_requests_total {int(self._http_requests_total)}",
+        ]
+        return web.Response(
+            text="\n".join(lines) + "\n",
+            content_type="text/plain",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+
     async def api_stats(self, request: web.Request) -> web.Response:
         telemetry = await database.get_bot_telemetry()
         if not telemetry:
@@ -667,15 +734,15 @@ class RookieWebDashboard:
 
     async def terms_page(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        return self._render_legal_doc("Terms of Service", "TERMS.md", self._get_session(request, cfg), cfg["client_id"])
+        return self._render_legal_doc("Terms of Service", "TERMS.md", await self._get_session(request, cfg), cfg["client_id"])
 
     async def privacy_page(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        return self._render_legal_doc("Privacy Policy", "PRIVACY.md", self._get_session(request, cfg), cfg["client_id"])
+        return self._render_legal_doc("Privacy Policy", "PRIVACY.md", await self._get_session(request, cfg), cfg["client_id"])
 
     async def commands_page(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        session = self._get_session(request, cfg)
+        session = await self._get_session(request, cfg)
         sections = [
             ("🛡️ Security, Moderation & AutoMod", [
                 ("/kick", "Kick a member with hierarchy check & DM alert"),
@@ -752,7 +819,7 @@ class RookieWebDashboard:
 
     async def home(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        session = self._get_session(request, cfg)
+        session = await self._get_session(request, cfg)
         store_href = _esc(cfg["store_url"])
         price = _esc(cfg["price_label"])
         telemetry = await database.get_bot_telemetry()
@@ -822,20 +889,21 @@ class RookieWebDashboard:
 
     async def public_leaderboard(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        session = self._get_session(request, cfg)
         gid = _parse_guild_id(request.match_info["guild_id"])
         if gid is None:
             return web.Response(text="Invalid server ID.", status=400)
 
-        bot_guild = await self._discord_bot_get(f"/guilds/{gid:d}", cfg)
+        session, bot_guild, top_xp, top_eco, top_cnt, top_inv, counting_cfg = await asyncio.gather(
+            self._get_session(request, cfg),
+            self._discord_bot_get(f"/guilds/{gid:d}", cfg),
+            database.get_top_leaderboard(gid, limit=10),
+            database.get_top_balances(gid, limit=10),
+            database.get_counting_leaderboard(gid, limit=10),
+            database.get_invite_leaderboard(gid, limit=10),
+            database.get_counting_settings(gid),
+        )
         raw_name = bot_guild.get("name") if isinstance(bot_guild, dict) and bot_guild.get("name") else f"Server #{gid:d}"
         safe_guild_name = html.escape(str(raw_name), quote=True)
-
-        top_xp = await database.get_top_leaderboard(gid, limit=10)
-        top_eco = await database.get_top_balances(gid, limit=10)
-        top_cnt = await database.get_counting_leaderboard(gid, limit=10)
-        top_inv = await database.get_invite_leaderboard(gid, limit=10)
-        counting_cfg = await database.get_counting_settings(gid)
         all_uids = [
             item.get("user_id") or item.get("inviter_id")
             for group in (top_xp, top_eco, top_cnt, top_inv)
@@ -903,7 +971,7 @@ class RookieWebDashboard:
 
     async def login(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        if self._get_session(request, cfg):
+        if await self._get_session(request, cfg):
             raise web.HTTPFound("/dashboard")
         if not cfg["client_secret"]:
             body = """
@@ -988,12 +1056,13 @@ class RookieWebDashboard:
             "guilds": manageable_guilds,
             "csrf": secrets.token_urlsafe(16),
         }
+        sid = await database.create_web_session(session_data, ttl_seconds=SESSION_TTL_SECONDS)
 
         resp = web.HTTPFound("/dashboard")
         resp.del_cookie(OAUTH_STATE_COOKIE)
         resp.set_cookie(
             SESSION_COOKIE_NAME,
-            sign_payload(session_data, cfg["session_secret"]),
+            sign_payload({"sid": sid}, cfg["session_secret"]),
             httponly=True,
             samesite="Lax",
             secure=cfg["base_url"].startswith("https://"),
@@ -1002,6 +1071,10 @@ class RookieWebDashboard:
         raise resp
 
     async def logout(self, request: web.Request) -> web.Response:
+        cfg = _get_config()
+        payload = verify_payload(request.cookies.get(SESSION_COOKIE_NAME), cfg["session_secret"])
+        if payload and isinstance(payload.get("sid"), str):
+            await database.delete_web_session(payload["sid"])
         resp = web.HTTPFound("/")
         resp.del_cookie(SESSION_COOKIE_NAME)
         raise resp
@@ -1014,7 +1087,7 @@ class RookieWebDashboard:
 
     async def dashboard_home(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        session = self._get_session(request, cfg)
+        session = await self._get_session(request, cfg)
         if not session:
             raise web.HTTPFound("/login")
 
@@ -1087,7 +1160,7 @@ class RookieWebDashboard:
 
     async def admin_servers(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        session = self._get_session(request, cfg)
+        session = await self._get_session(request, cfg)
         if not session:
             raise web.HTTPFound("/login")
         if not self._is_web_owner(session, cfg):
@@ -1168,7 +1241,7 @@ class RookieWebDashboard:
 
     async def dashboard_guild_get(self, request: web.Request) -> web.Response:
         cfg = _get_config()
-        session = self._get_session(request, cfg)
+        session = await self._get_session(request, cfg)
         if not session:
             raise web.HTTPFound("/login")
 
@@ -1179,19 +1252,41 @@ class RookieWebDashboard:
         if not guild_meta:
             return web.Response(text="Forbidden: you do not manage this server.", status=403)
 
-        gs = await database.get_guild_settings(gid)
-        counting = await database.get_counting_settings(gid)
-        starboard = await database.get_starboard_settings(gid)
-        autoresponders = await database.get_autoresponders(gid)
-        bad_words = await database.get_bad_words(gid)
-        schedules = await database.get_guild_scheduled_messages(gid)
-        reaction_roles = await database.get_reaction_roles_by_guild(gid)
-        autoroles = await database.get_autoroles(gid)
-        level_roles = await database.get_level_roles(gid)
-        ignored_channels = await database.get_ignored_channels(gid)
-        recent_cases = await database.get_guild_infractions(gid, limit=10)
-        top_xp = await database.get_top_leaderboard(gid, limit=5)
-        top_eco = await database.get_top_balances(gid, limit=5)
+        (
+            gs,
+            counting,
+            starboard,
+            autoresponders,
+            bad_words,
+            schedules,
+            reaction_roles,
+            autoroles,
+            level_roles,
+            ignored_channels,
+            recent_cases,
+            top_xp,
+            top_eco,
+            channels_raw,
+            roles_raw,
+        ) = await asyncio.gather(
+            database.get_guild_settings(gid),
+            database.get_counting_settings(gid),
+            database.get_starboard_settings(gid),
+            database.get_autoresponders(gid),
+            database.get_bad_words(gid),
+            database.get_guild_scheduled_messages(gid),
+            database.get_reaction_roles_by_guild(gid),
+            database.get_autoroles(gid),
+            database.get_level_roles(gid),
+            database.get_ignored_channels(gid),
+            database.get_guild_infractions(gid, limit=10),
+            database.get_top_leaderboard(gid, limit=5),
+            database.get_top_balances(gid, limit=5),
+            self._discord_bot_get(f"/guilds/{gid:d}/channels", cfg),
+            self._discord_bot_get(f"/guilds/{gid:d}/roles", cfg),
+        )
+        channels_raw = channels_raw or []
+        roles_raw = roles_raw or []
         profiles = await self._resolve_user_profiles(
             [r.get("user_id") for r in top_xp]
             + [r.get("user_id") for r in top_eco]
@@ -1200,7 +1295,6 @@ class RookieWebDashboard:
             cfg,
         )
 
-        channels_raw = await self._discord_bot_get(f"/guilds/{gid:d}/channels", cfg) or []
         text_channels = sorted(
             [c for c in channels_raw if c.get("type") in (0, 5)],
             key=lambda c: c.get("position", 0),
@@ -1210,7 +1304,6 @@ class RookieWebDashboard:
             key=lambda c: c.get("position", 0),
         )
         channel_name_map = {str(c["id"]): str(c.get("name", c["id"])) for c in text_channels if c.get("id")}
-        roles_raw = await self._discord_bot_get(f"/guilds/{gid:d}/roles", cfg) or []
         assignable_roles = sorted(
             [r for r in roles_raw if str(r.get("id")) != str(gid) and not r.get("managed")],
             key=lambda r: int(r.get("position", 0)),
@@ -1668,7 +1761,7 @@ class RookieWebDashboard:
         return _html_response(guild_meta.get("name", "Server"), body, session=session, client_id=cfg["client_id"])
 
     async def _authorize_guild_post(self, request: web.Request, cfg: Dict[str, str]):
-        session = self._get_session(request, cfg)
+        session = await self._get_session(request, cfg)
         if not session:
             raise web.HTTPFound("/login")
 
@@ -1995,7 +2088,7 @@ class RookieWebDashboard:
     async def dashboard_export_json(self, request: web.Request) -> web.Response:
         """Export full RookieBot guild configuration as a downloadable JSON backup."""
         cfg = _get_config()
-        session = self._get_session(request, cfg)
+        session = await self._get_session(request, cfg)
         if not session:
             raise web.HTTPFound("/login")
         gid = _parse_guild_id(request.match_info["guild_id"])

@@ -148,6 +148,8 @@ class Leveling(commands.Cog):
         """Grant random XP for chatting (with 60-second cooldown)."""
         if message.author.bot or not message.guild:
             return
+        if hasattr(self.bot, "is_message_blocked") and self.bot.is_message_blocked(message.id):
+            return
         if await is_channel_ignored(message.guild.id, message.channel.id, "xp"):
             return
 

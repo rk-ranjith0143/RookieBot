@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import Optional
 
@@ -7,6 +8,8 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from database import get_guild_settings, save_bot_telemetry, sync_bot_guilds, update_guild_setting, upsert_user_profiles
+
+logger = logging.getLogger("rookiebot.events")
 
 
 class Events(commands.Cog):
@@ -57,8 +60,8 @@ class Events(commands.Cog):
             await sync_bot_guilds(guild_rows)
             if profiles:
                 await upsert_user_profiles(profiles)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Telemetry sync failed: %s", exc)
 
     async def _post_topgg_stats(self) -> Optional[int]:
         """Push live server count to Top.gg when TOPGG_TOKEN is configured."""
@@ -71,19 +74,24 @@ class Events(commands.Cog):
 
         url = os.getenv("TOPGG_API_URL", f"https://top.gg/api/bots/{bot_id}/stats").strip()
         payload = {"server_count": len(self.bot.guilds)}
-        timeout = aiohttp.ClientTimeout(total=10)
+        headers = {"Authorization": token, "Content-Type": "application/json"}
+        shared_session = getattr(self.bot, "http_session", None)
+        own_session = shared_session is None or shared_session.closed
+        session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) if own_session else shared_session
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                headers = {"Authorization": token, "Content-Type": "application/json"}
-                async with session.post(url, json=payload, headers=headers) as resp:
-                    # Support both Top.gg legacy tokens (raw header) and v1 tokens (Bearer prefix).
-                    if resp.status == 401 and not token.lower().startswith("bearer "):
-                        headers["Authorization"] = f"Bearer {token}"
-                        async with session.post(url, json=payload, headers=headers) as retry_resp:
-                            return retry_resp.status
-                    return resp.status
-        except Exception:
+            async with session.post(url, json=payload, headers=headers) as resp:
+                # Support both Top.gg legacy tokens (raw header) and v1 tokens (Bearer prefix).
+                if resp.status == 401 and not token.lower().startswith("bearer "):
+                    headers["Authorization"] = f"Bearer {token}"
+                    async with session.post(url, json=payload, headers=headers) as retry_resp:
+                        return retry_resp.status
+                return resp.status
+        except Exception as exc:
+            logger.warning("Top.gg stats sync failed: %s", exc)
             return None
+        finally:
+            if own_session and not session.closed:
+                await session.close()
 
     @tasks.loop(minutes=5.0)
     async def telemetry_loop(self):
