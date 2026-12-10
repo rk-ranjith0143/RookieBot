@@ -195,3 +195,4 @@ Server administrators (`Manage Server`) can manage member XP directly, with auto
 * **`/xp give member:<@user> amount:<int>`** — Adds or subtracts XP (supports positive and negative numbers) and grants any unlocked `/levelrole` rewards.
 * **`/xp set member:<@user> total_xp:<0+>`** — Sets a user's cumulative XP, recalculates their level, and syncs unlocked milestone roles.
 * **`/xp reset member:<@user>`** — Resets a member's XP and level back to **Level 1 (`0 XP`)**.
+* **`/xp ignore [channel:<#ch>] [ignored:<True|False>]`** — Marks a channel as No-XP (or re-enables Chat XP in it).

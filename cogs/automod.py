@@ -15,6 +15,9 @@ from database import (
     add_bad_word,
     remove_bad_word,
     get_bad_words,
+    set_ignored_channel,
+    get_ignored_channels,
+    is_channel_ignored,
 )
 
 INVITE_REGEX = re.compile(
@@ -84,6 +87,7 @@ class AutoMod(commands.Cog):
 
         settings = await get_guild_settings(interaction.guild_id)
         bad_words = await get_bad_words(interaction.guild_id)
+        ignored = await get_ignored_channels(interaction.guild_id, scope="automod")
 
         embed = discord.Embed(
             title="🛡️ Auto-Moderation System Status",
@@ -116,8 +120,11 @@ class AutoMod(commands.Cog):
             inline=False,
         )
         embed.add_field(
-            name="🛡️ Exemptions",
-            value="Server Owner, Administrators, and Members with `Manage Messages` / `Manage Server`.",
+            name="🛡️ Exemptions & Ignored Channels",
+            value=(
+                "Server Owner, Administrators, and Members with `Manage Messages` / `Manage Server`.\n"
+                + ("Ignored Channels: " + ", ".join(f"<#{r['channel_id']}>" for r in ignored[:10]) if ignored else "Ignored Channels: `None` (use `/automod ignore`)")
+            ),
             inline=False,
         )
         embed.set_footer(text="Use /automod toggle or /automod word to configure protections.")
@@ -161,6 +168,29 @@ class AutoMod(commands.Cog):
         )
         embed.set_footer(text=f"Updated by {interaction.user.display_name}")
         await interaction.response.send_message(embed=embed)
+
+    @automod_group.command(name="ignore", description="Exclude or re-enable a channel for AutoMod filtering")
+    @app_commands.describe(
+        channel="Text channel to exclude from AutoMod checks (defaults to current channel)",
+        ignored="True to ignore AutoMod in this channel, False to enforce AutoMod again",
+    )
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def automod_ignore(
+        self,
+        interaction: discord.Interaction,
+        channel: Optional[discord.TextChannel] = None,
+        ignored: bool = True,
+    ):
+        if not interaction.guild:
+            await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
+            return
+        target = channel or interaction.channel
+        if not isinstance(target, discord.TextChannel):
+            await interaction.response.send_message("❌ Please select a text channel.", ephemeral=True)
+            return
+        await set_ignored_channel(interaction.guild.id, target.id, "automod", ignored=ignored)
+        state = "excluded from AutoMod checks" if ignored else "now protected by AutoMod again"
+        await interaction.response.send_message(f"✅ {target.mention} is {state}.", ephemeral=True)
 
     # -----------------------------------------------------------------------
     # Custom Word Blacklist Commands
@@ -291,6 +321,8 @@ class AutoMod(commands.Cog):
         author = message.author
 
         if isinstance(author, discord.Member) and not is_automod_exempt(author):
+            if await is_channel_ignored(message.guild.id, message.channel.id, "automod"):
+                return
             settings = await get_guild_settings(message.guild.id)
 
             # 1. Anti-Invite Links

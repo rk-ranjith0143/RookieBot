@@ -42,6 +42,8 @@ _DASHBOARD_ERRORS: Dict[str, str] = {
     "invalid_level_role": "Level must be between 1 and 200 and a valid role must be selected.",
     "channel_create_failed": "Could not create channel. Check channel name and bot Manage Channels permission.",
     "channel_timer_failed": "Please select a valid channel and duration/slowmode setting.",
+    "invalid_ignored_channel": "Please select a valid channel and ignore scope (AutoMod or No-XP).",
+    "announce_failed": "Could not send announcement embed. Choose a valid channel and enter a message.",
 }
 
 _AUTO_CHANNEL_PRESETS: Dict[str, tuple] = {
@@ -414,6 +416,9 @@ class RookieWebDashboard:
                 web.post("/dashboard/{guild_id}/levelroles", self.dashboard_levelroles_post),
                 web.post("/dashboard/{guild_id}/channels", self.dashboard_channels_post),
                 web.post("/dashboard/{guild_id}/channel-timer", self.dashboard_channel_timer_post),
+                web.post("/dashboard/{guild_id}/ignored-channels", self.dashboard_ignored_channels_post),
+                web.post("/dashboard/{guild_id}/announce", self.dashboard_announce_post),
+                web.get("/dashboard/{guild_id}/export.json", self.dashboard_export_json),
             ]
         )
 
@@ -678,7 +683,7 @@ class RookieWebDashboard:
                 ("/clear", "Bulk delete up to 100 messages (optional user filter)"),
                 ("/slowmode / /lock / /unlock", "Control channel slowmode or lock channels during raids"),
                 ("/warn / /warnings / /delwarn / /clearwarns / /modlogs / /case", "Track warnings (3/5/7 auto-escalation) & full moderation case history"),
-                ("/automod status / toggle / word", "5 protection shields & custom word blacklist"),
+                ("/automod status / toggle / ignore / word", "5 protection shields, channel exceptions & custom word blacklist"),
                 ("/verifysetup / /verifystatus / /verifyremove", "1-click green Verify button gate"),
             ]),
             ("⚙️ Setup, Logs & Roles", [
@@ -693,8 +698,8 @@ class RookieWebDashboard:
                 ("/serverstats setup / refresh / remove", "Live Total, Human & Bot voice counters"),
             ]),
             ("📈 Leveling, Economy & Community", [
-                ("/rank / /leaderboard / /levelrole / /xp give / set / reset", "Chat & Voice XP, milestone roles, and admin XP tools"),
-                ("/balance / /richest / /daily / /work / /pay", "Server wallets, daily rewards, career shifts & transfers"),
+                ("/rank / /leaderboard / /levelrole / /xp give / set / reset / ignore", "Chat & Voice XP, milestone roles, No-XP channels & admin XP tools"),
+                ("/balance / /richest / /daily / /work / /pay", "Server wallets, streak-bonus daily rewards, career shifts & transfers"),
                 ("/coinflip / /slots / /rob", "Coin flip, 3-reel slots (up to 10x), and heist minigame"),
                 ("/shop view / add / remove / /buy / /inventory", "Buy custom role perks and items with server coins"),
                 ("/counting setup / stats / leaderboard / disable", "Collaborative counting channel with safe math"),
@@ -728,7 +733,7 @@ class RookieWebDashboard:
 
         body = f"""
         <h2 style="margin-top:0;">📚 RookieBot Command Directory</h2>
-        <p class="muted" style="margin-bottom:16px;">All <strong>89 slash commands</strong> and prefix commands (<strong>140</strong> total workflows).</p>
+        <p class="muted" style="margin-bottom:16px;">All <strong>89 slash commands</strong> and prefix commands (<strong>142</strong> total workflows).</p>
         <input id="cmdFilter" type="text" placeholder="Search commands (e.g. tempban, reactionrole, slots, counting)..." oninput="filterCmds(this.value)" />
         {"".join(cards_html)}
         <script>
@@ -1163,10 +1168,15 @@ class RookieWebDashboard:
         reaction_roles = await database.get_reaction_roles_by_guild(gid)
         autoroles = await database.get_autoroles(gid)
         level_roles = await database.get_level_roles(gid)
+        ignored_channels = await database.get_ignored_channels(gid)
+        recent_cases = await database.get_guild_infractions(gid, limit=10)
         top_xp = await database.get_top_leaderboard(gid, limit=5)
         top_eco = await database.get_top_balances(gid, limit=5)
         profiles = await self._resolve_user_profiles(
-            [r.get("user_id") for r in top_xp] + [r.get("user_id") for r in top_eco],
+            [r.get("user_id") for r in top_xp]
+            + [r.get("user_id") for r in top_eco]
+            + [c.get("user_id") for c in recent_cases]
+            + [c.get("moderator_id") for c in recent_cases],
             cfg,
         )
 
@@ -1175,6 +1185,7 @@ class RookieWebDashboard:
             [c for c in channels_raw if c.get("type") in (0, 5)],
             key=lambda c: c.get("position", 0),
         )
+        channel_name_map = {str(c["id"]): str(c.get("name", c["id"])) for c in text_channels if c.get("id")}
         roles_raw = await self._discord_bot_get(f"/guilds/{gid:d}/roles", cfg) or []
         assignable_roles = sorted(
             [r for r in roles_raw if str(r.get("id")) != str(gid) and not r.get("managed")],
@@ -1277,6 +1288,28 @@ class RookieWebDashboard:
             for lr in level_roles
         ) or '<p class="muted">No level milestone role rewards configured yet.</p>'
 
+        ignored_rows = "".join(
+            f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
+            f'<div><code>#{_esc(channel_name_map.get(str(ic["channel_id"]), str(ic["channel_id"])))}</code> '
+            f'<span class="pill pill-muted">{"🛡️ AutoMod Ignored" if ic["scope"] == "automod" else "⭐ No-XP"}</span></div>'
+            f'<form method="post" action="/dashboard/{gid:d}/ignored-channels">'
+            f'<input type="hidden" name="csrf" value="{csrf}" />'
+            f'<input type="hidden" name="action" value="remove" />'
+            f'<input type="hidden" name="channel_id" value="{int(ic["channel_id"])}" />'
+            f'<input type="hidden" name="scope" value="{_esc(ic["scope"])}" />'
+            f'<button type="submit" class="btn btn-danger">Restore</button></form></div>'
+            for ic in ignored_channels
+        ) or '<p class="muted">No ignored channels configured yet.</p>'
+
+        mod_case_rows = "".join(
+            f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
+            f'<div><strong>#{int(c["id"])} [{_esc(str(c.get("action_type", "warn")).upper())}]</strong> '
+            f'{self._render_user_chip("", c.get("user_id"), profiles)}<br />'
+            f'<span class="muted">Reason: {_esc(str(c.get("reason") or "No reason provided")[:110])}</span></div>'
+            f'<span class="muted">Mod: <code>{_esc(c.get("moderator_id"))}</code></span></div>'
+            for c in recent_cases
+        ) or '<p class="muted">No moderation cases recorded yet.</p>'
+
         ar_rows = "".join(
             f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
             f'<div><code>{_esc(ar["trigger_phrase"])}</code> '
@@ -1299,6 +1332,7 @@ class RookieWebDashboard:
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <a class="btn btn-secondary" href="/leaderboard/{gid:d}">🏆 Public Leaderboard</a>
+            <a class="btn btn-secondary" href="/dashboard/{gid:d}/export.json">⬇️ Export Config JSON</a>
             {prem_pill}
           </div>
         </div>
@@ -1496,6 +1530,46 @@ class RookieWebDashboard:
               <button type="submit" class="btn btn-primary">⚡ Apply Channel Control</button>
             </form>
           </div>
+        </div>
+
+        <div class="grid">
+          <div class="card">
+            <h3>🚫 AutoMod &amp; No-XP Ignored Channels</h3>
+            {ignored_rows}
+            <form method="post" action="/dashboard/{gid:d}/ignored-channels" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <input type="hidden" name="action" value="add" />
+              <label for="ign_channel_id">Channel</label>
+              <select id="ign_channel_id" name="channel_id" data-channel-select="1" required>{_channel_options(None)}</select>
+              <label for="ign_scope">Exception Type</label>
+              <select id="ign_scope" name="scope">
+                <option value="automod">🛡️ Ignore AutoMod Checks</option>
+                <option value="xp">⭐ Disable Chat XP (No-XP)</option>
+              </select>
+              <button type="submit" class="btn btn-primary">➕ Add Exception</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>📣 Send Announcement Embed</h3>
+            <form method="post" action="/dashboard/{gid:d}/announce">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <label for="ann_channel_id">Target Channel</label>
+              <select id="ann_channel_id" name="channel_id" data-channel-select="1" required>{_channel_options(None, auto_slug='announcements')}</select>
+              <label for="ann_title">Embed Title</label>
+              <input id="ann_title" type="text" name="title" placeholder="📢 Server Announcement" maxlength="200" required />
+              <label for="ann_message">Announcement Body</label>
+              <textarea id="ann_message" name="message" rows="3" placeholder="Share an update, event, or rule reminder..." maxlength="2000" required></textarea>
+              <label for="ann_color">Accent Color (Hex)</label>
+              <input id="ann_color" type="text" name="color" value="#5865F2" maxlength="10" />
+              <button type="submit" class="btn btn-primary">🚀 Publish Embed</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:20px;">
+          <h3>⚖️ Recent Moderation Cases (Last 10)</h3>
+          {mod_case_rows}
         </div>
 
         <div class="grid">
@@ -1792,6 +1866,72 @@ class RookieWebDashboard:
                 )
 
         raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+
+    async def dashboard_ignored_channels_post(self, request: web.Request) -> web.Response:
+        """Add or remove AutoMod / XP channel exceptions from the web dashboard."""
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+        ch_id = _parse_guild_id(str(form.get("channel_id", "")).strip())
+        scope = str(form.get("scope", "")).strip().lower()
+        action = str(form.get("action", "")).strip()
+        if ch_id is None or scope not in ("automod", "xp"):
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_ignored_channel")
+        await database.set_ignored_channel(gid, ch_id, scope, ignored=(action != "remove"))
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+
+    async def dashboard_announce_post(self, request: web.Request) -> web.Response:
+        """Publish a custom colored Discord announcement embed directly from the web dashboard."""
+        cfg = _get_config()
+        session, gid, form = await self._authorize_guild_post(request, cfg)
+        ch_id = await self._resolve_or_create_channel(str(form.get("channel_id", "")).strip(), gid, cfg)
+        title = str(form.get("title", "")).strip()[:200]
+        msg = str(form.get("message", "")).strip()[:2000]
+        raw_color = str(form.get("color", "#5865F2")).strip().lstrip("#")
+        if ch_id is None or not title or not msg:
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=announce_failed")
+        try:
+            color_int = int(raw_color, 16) if len(raw_color) == 6 else 0x5865F2
+        except ValueError:
+            color_int = 0x5865F2
+        author_name = str(session.get("user", {}).get("username") or "Admin")[:64]
+        res = await self._discord_bot_write(
+            "POST",
+            f"/channels/{ch_id:d}/messages",
+            cfg,
+            payload={
+                "embeds": [
+                    {
+                        "title": title,
+                        "description": msg,
+                        "color": color_int,
+                        "footer": {"text": f"Published via RookieBot Web Dashboard by {author_name}"},
+                    }
+                ]
+            },
+        )
+        if res is None:
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=announce_failed")
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+
+    async def dashboard_export_json(self, request: web.Request) -> web.Response:
+        """Export full RookieBot guild configuration as a downloadable JSON backup."""
+        cfg = _get_config()
+        session = self._get_session(request, cfg)
+        if not session:
+            raise web.HTTPFound("/login")
+        gid = _parse_guild_id(request.match_info["guild_id"])
+        if gid is None:
+            return web.Response(text="Invalid server ID.", status=400)
+        if not self._find_authorized_guild(session, str(gid)):
+            return web.Response(text="Forbidden: you do not manage this server.", status=403)
+        payload = await database.export_guild_config(gid)
+        return web.json_response(
+            payload,
+            headers={
+                "Content-Disposition": f'attachment; filename="rookiebot-{gid:d}.json"',
+                **_SECURITY_HEADERS,
+            },
+        )
 
 
 def create_app() -> web.Application:

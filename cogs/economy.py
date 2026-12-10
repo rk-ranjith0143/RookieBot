@@ -9,6 +9,7 @@ from database import (
     get_user_balance,
     update_user_balance,
     claim_daily,
+    claim_daily_with_streak,
     add_shop_item,
     get_shop_items,
     delete_shop_item,
@@ -86,34 +87,38 @@ class Economy(commands.Cog):
         embed.set_footer(text="Earn coins via /daily, /work, /slots, and /coinflip!")
         await interaction.response.send_message(embed=embed)
 
-    @app_commands.command(name="daily", description="Claim your daily coin reward (200 Coins)")
+    @app_commands.command(name="daily", description="Claim your daily coin reward (200 Coins + Streak Bonus)")
     async def daily(self, interaction: discord.Interaction):
         guild = interaction.guild
         if not guild:
             await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
             return
 
-        claimed, new_balance, remaining_sec = await claim_daily(guild.id, interaction.user.id, reward=200)
+        claimed, new_balance, remaining_sec, streak, bonus = await claim_daily_with_streak(
+            guild.id, interaction.user.id, reward=200
+        )
 
         if not claimed:
             hours = int(remaining_sec // 3600)
             minutes = int((remaining_sec % 3600) // 60)
             await interaction.response.send_message(
-                f"⏳ You have already claimed your daily reward! Please wait **{hours}h {minutes}m** before claiming again.",
+                f"⏳ You have already claimed your daily reward! Current streak: **Day {streak}** 🔥\nPlease wait **{hours}h {minutes}m** before claiming again.",
                 ephemeral=True,
             )
             return
 
+        bonus_text = f" (**+200 base + {bonus} streak bonus**)" if bonus > 0 else ""
         embed = discord.Embed(
             title="🎁 Daily Reward Claimed!",
             description=(
-                f"You claimed your daily reward of **+200 Coins**! 🎉\n\n"
-                f"New Balance: **{new_balance:,} Coins**"
+                f"You claimed **+{200 + bonus:,} Coins**!{bonus_text} 🎉\n\n"
+                f"🔥 **Daily Streak:** Day **{streak}** *(claim within 48h to build up to +150 bonus/day)*\n"
+                f"💰 **New Balance:** **{new_balance:,} Coins**"
             ),
             color=discord.Color.green(),
             timestamp=discord.utils.utcnow(),
         )
-        embed.set_footer(text="Come back in 24 hours for your next reward!")
+        embed.set_footer(text="Come back in 24 hours to grow your streak!")
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="pay", description="Transfer coins from your wallet to another member")

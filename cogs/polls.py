@@ -79,6 +79,15 @@ class Polls(commands.Cog):
             return None
 
         users = await self._fetch_reaction_entrants(refreshed_msg)
+        req_role_id = giveaway_record.get("required_role_id")
+        if req_role_id and isinstance(channel, discord.abc.GuildChannel):
+            guild = channel.guild
+            eligible = []
+            for u in users:
+                member = u if isinstance(u, discord.Member) else guild.get_member(u.id)
+                if member and any(r.id == int(req_role_id) for r in getattr(member, "roles", [])):
+                    eligible.append(u)
+            users = eligible
         if not users:
             ended_embed = discord.Embed(
                 title="🎉 Giveaway Ended 🎉",
@@ -196,6 +205,7 @@ class Polls(commands.Cog):
         prize="What are you giving away?",
         duration="Duration of the giveaway in minutes",
         winners="Number of winners (default: 1)",
+        required_role="Optional role required to win this giveaway",
     )
     async def giveaway_start(
         self,
@@ -203,6 +213,7 @@ class Polls(commands.Cog):
         prize: str,
         duration: int,
         winners: int = 1,
+        required_role: Optional[discord.Role] = None,
     ):
         if duration <= 0:
             await interaction.response.send_message("❌ Duration must be at least 1 minute!", ephemeral=True)
@@ -213,12 +224,13 @@ class Polls(commands.Cog):
 
         end_ts = time.time() + (duration * 60)
         end_time = datetime.datetime.fromtimestamp(end_ts, tz=datetime.timezone.utc)
+        req_line = f"\n**Required Role:** {required_role.mention}" if required_role else ""
         embed = discord.Embed(
             title="🎉 GIVEAWAY! 🎉",
             description=(
                 f"**Prize:** {prize}\n"
                 f"**Hosted by:** {interaction.user.mention}\n"
-                f"**Winners:** {winners}\n"
+                f"**Winners:** {winners}{req_line}\n"
                 f"**Ends:** <t:{int(end_ts)}:R> (<t:{int(end_ts)}:f>)\n\n"
                 "React with 🎉 to enter!"
             ),
@@ -247,6 +259,7 @@ class Polls(commands.Cog):
             prize=prize.strip()[:200],
             winners_count=winners,
             ends_at=end_ts,
+            required_role_id=required_role.id if required_role else None,
         )
 
     @giveaway_group.command(name="list", description="View all active giveaways in this server")

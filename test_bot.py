@@ -2999,6 +2999,212 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             web_unlocks = await database.get_due_timed_actions(10**12, action_type="unlock")
             self.assertTrue(any(u["user_id"] == 990011 for u in web_unlocks))
 
+    async def test_ignored_channels_daily_streaks_and_giveaway_roles(self):
+        """Verify AutoMod/No-XP ignored channels, daily streak coin bonuses, and giveaway role requirement."""
+        import time as pytime
+
+        # 1. AutoMod & Leveling Ignored Channels
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 665544
+        guild.owner_id = 999
+        guild.name = "Ignore Test"
+        ch = MagicMock(spec=discord.TextChannel)
+        ch.id = 334455
+        ch.mention = "#bot-spam"
+        ch.send = AsyncMock()
+
+        member = MagicMock(spec=discord.Member)
+        member.id = 445566
+        member.bot = False
+        member.guild = guild
+        member.mention = "@Member"
+        member.display_name = "Member"
+        member.display_avatar = MagicMock(url="https://cdn.discordapp.com/embed/avatars/0.png")
+        member.guild_permissions = discord.Permissions.none()
+
+        msg = MagicMock(spec=discord.Message)
+        msg.guild = guild
+        msg.channel = ch
+        msg.author = member
+        msg.content = "Join https://discord.gg/abc123"
+        msg.delete = AsyncMock()
+
+        inter = MagicMock(spec=discord.Interaction)
+        inter.guild = guild
+        inter.guild_id = guild.id
+        inter.user = member
+        inter.channel = ch
+        inter.response = AsyncMock()
+
+        automod_cog = self.bot.get_cog("AutoMod")
+        lvl_cog = self.bot.get_cog("Leveling")
+
+        await automod_cog.automod_ignore.callback(automod_cog, inter, channel=ch, ignored=True)
+        await lvl_cog.xp_ignore.callback(lvl_cog, inter, channel=ch, ignored=True)
+        self.assertTrue(await database.is_channel_ignored(guild.id, ch.id, "automod"))
+        self.assertTrue(await database.is_channel_ignored(guild.id, ch.id, "xp"))
+
+        await automod_cog.on_message(msg)
+        msg.delete.assert_not_called()
+
+        await lvl_cog.on_message(msg)
+        _, _, xp_ignored, _ = await database.get_user_level_data(guild.id, member.id)
+        self.assertEqual(xp_ignored, 0)
+
+        # Restore XP and verify XP now accrues
+        await lvl_cog.xp_ignore.callback(lvl_cog, inter, channel=ch, ignored=False)
+        await lvl_cog.on_message(msg)
+        _, _, xp_earned, _ = await database.get_user_level_data(guild.id, member.id)
+        self.assertGreater(xp_earned, 0)
+
+        # 2. Daily Coin Streak Bonus (+25/day up to +150)
+        claimed1, bal1, _, streak1, bonus1 = await database.claim_daily_with_streak(guild.id, member.id, reward=200)
+        self.assertTrue(claimed1)
+        self.assertEqual((streak1, bonus1, bal1), (1, 0, 300))
+
+        # Simulate 25h elapsed (within 48h streak window) -> Day 2 gives +25 bonus
+        with database._get_connection() as conn:
+            conn.execute(
+                "UPDATE user_economy SET last_daily = ? WHERE guild_id = ? AND user_id = ?",
+                (pytime.time() - 90000, guild.id, member.id),
+            )
+            conn.commit()
+        claimed2, bal2, _, streak2, bonus2 = await database.claim_daily_with_streak(guild.id, member.id, reward=200)
+        self.assertTrue(claimed2)
+        self.assertEqual((streak2, bonus2, bal2), (2, 25, 525))
+
+        eco_cog = self.bot.get_cog("Economy")
+        inter.response.send_message.reset_mock()
+        await eco_cog.daily.callback(eco_cog, inter)
+        self.assertIn("Day 2", inter.response.send_message.call_args.args[0])
+
+        # 3. Giveaway Role Requirement filtering
+        vip_role = MagicMock(spec=discord.Role)
+        vip_role.id = 777111
+        vip_role.mention = "@VIP"
+
+        eligible_user = MagicMock(spec=discord.Member)
+        eligible_user.id = 10001
+        eligible_user.bot = False
+        eligible_user.mention = "<@10001>"
+        eligible_user.roles = [vip_role]
+
+        ineligible_user = MagicMock(spec=discord.Member)
+        ineligible_user.id = 10002
+        ineligible_user.bot = False
+        ineligible_user.mention = "<@10002>"
+        ineligible_user.roles = []
+
+        gw_msg = MagicMock(spec=discord.Message)
+        gw_msg.id = 555666777
+        gw_msg.edit = AsyncMock()
+        react_mock = MagicMock(emoji="🎉")
+
+        async def _gw_users():
+            yield ineligible_user
+            yield eligible_user
+
+        react_mock.users = _gw_users
+        gw_msg.reactions = [react_mock]
+
+        ch.fetch_message = AsyncMock(return_value=gw_msg)
+        guild.get_member = MagicMock(side_effect=lambda uid: eligible_user if uid == 10001 else ineligible_user)
+        ch.guild = guild
+        inter.original_response = AsyncMock(return_value=gw_msg)
+
+        polls_cog = self.bot.get_cog("Polls")
+        await polls_cog.giveaway_start.callback(polls_cog, inter, prize="VIP Prize", duration=10, winners=1, required_role=vip_role)
+        gw_row = await database.get_giveaway(gw_msg.id)
+        self.assertEqual(gw_row["required_role_id"], vip_role.id)
+
+        orig_get_ch = self.bot.get_channel
+        self.bot.get_channel = MagicMock(return_value=ch)
+        try:
+            winners = await polls_cog._finalize_giveaway(gw_row)
+            self.assertEqual([w.id for w in winners], [10001])
+        finally:
+            self.bot.get_channel = orig_get_ch
+
+    async def test_web_modlogs_announce_ignored_and_export_json(self):
+        """Verify Web Dashboard Mod Case Ledger, Ignored Channels, Announcement Embed publisher, and Config Export."""
+        import aiohttp.test_utils
+        from web.app import RookieWebDashboard, SESSION_COOKIE_NAME, sign_payload, _get_config
+
+        cfg = _get_config()
+        token = sign_payload(
+            {
+                "user": {"id": "111", "username": "Owner"},
+                "guilds": [{"id": "445566", "name": "Test Guild", "icon": None}],
+                "csrf": "csrf_tok_exp",
+            },
+            cfg["session_secret"],
+        )
+        await database.sync_bot_guilds(
+            [{"guild_id": 445566, "name": "Test Guild", "member_count": 50, "owner_id": 111}]
+        )
+        await database.add_infraction(445566, 31337, 111, "kick", "Testing case ledger")
+        await database.upsert_user_profiles([{"user_id": 31337, "username": "CaseUser", "avatar_url": None}])
+
+        dash = RookieWebDashboard()
+        sent_embeds = []
+
+        async def _mock_bot_get(path, _cfg, ttl=30.0):
+            if path.endswith("/channels"):
+                return [{"id": "990011", "name": "announcements", "type": 0, "position": 0}]
+            if path.endswith("/roles"):
+                return [{"id": "445566", "name": "@everyone", "managed": False, "position": 0}]
+            return None
+
+        async def _mock_bot_write(method, path, _cfg, payload=None):
+            if method == "POST" and "/messages" in path:
+                sent_embeds.append(payload)
+                return {"id": "777888"}
+            return {}
+
+        dash._discord_bot_get = _mock_bot_get
+        dash._discord_bot_write = _mock_bot_write
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            # Unauthorized export redirects to /login
+            unauth = await client.get("/dashboard/445566/export.json", allow_redirects=False)
+            self.assertEqual(unauth.status, 302)
+
+            client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
+            await client.post(
+                "/dashboard/445566/ignored-channels",
+                data={"csrf": "csrf_tok_exp", "action": "add", "channel_id": "990011", "scope": "automod"},
+                allow_redirects=False,
+            )
+            self.assertTrue(await database.is_channel_ignored(445566, 990011, "automod"))
+
+            await client.post(
+                "/dashboard/445566/announce",
+                data={
+                    "csrf": "csrf_tok_exp",
+                    "channel_id": "990011",
+                    "title": "Big Launch",
+                    "message": "Welcome to v2!",
+                    "color": "#57F287",
+                },
+                allow_redirects=False,
+            )
+            self.assertEqual(len(sent_embeds), 1)
+            self.assertEqual(sent_embeds[0]["embeds"][0]["title"], "Big Launch")
+            self.assertEqual(sent_embeds[0]["embeds"][0]["color"], 0x57F287)
+
+            dash_resp = await client.get("/dashboard/445566")
+            self.assertEqual(dash_resp.status, 200)
+            dash_html = await dash_resp.text()
+            self.assertIn("Recent Moderation Cases", dash_html)
+            self.assertIn("CaseUser", dash_html)
+            self.assertIn("Export Config JSON", dash_html)
+
+            exp_resp = await client.get("/dashboard/445566/export.json")
+            self.assertEqual(exp_resp.status, 200)
+            self.assertIn("rookiebot-445566.json", exp_resp.headers.get("Content-Disposition", ""))
+            exp_data = await exp_resp.json()
+            self.assertEqual(exp_data["guild_id"], 445566)
+            self.assertTrue(any(ic["channel_id"] == 990011 for ic in exp_data["ignored_channels"]))
+
 
 # Backward compatibility alias
 TestDiscordUtilityBot = TestRookieBot

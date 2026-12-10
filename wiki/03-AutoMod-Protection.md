@@ -154,6 +154,8 @@ Displays up to 50 blacklisted words privately (`👁️ Only you can see this`) 
 └─────────────────────────────────────────────────────────────┘
 ```
 
+* **`/automod ignore [channel] [ignored]`** — Excludes a channel (such as `#bot-commands` or `#counting`) from AutoMod filtering, or restores protection when `ignored:False`.
+
 ---
 
 ## 🚨 What Members & Logs See When AutoMod Triggers

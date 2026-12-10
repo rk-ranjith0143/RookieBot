@@ -5,7 +5,7 @@ An enterprise-ready, modular, multi-tenant Discord community management and util
 Engineered for 24/7 uptime, server monetization, community engagement, and multi-guild administration with SQLite async persistence and automated unit testing.
 
 > **📚 Official Command Wiki & Support Server:**
-> View complete tutorials for all 140 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
+> View complete tutorials for all 142 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
 
 ---
 
@@ -59,8 +59,9 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 - **Anti-Mass Mention**: Blocks messages tagging 5+ users or unauthorized `@everyone` / `@here` pings.
 - **Anti-Spam / Flood Protection**: Detects rapid message bursts (> 5 msgs in 5s) and issues automatic 60-second timeouts.
 - **Auto Anti-Raid Join Guard**: Detects sudden join bursts (5+ joins within 10s), automatically contains raid accounts with a 10-minute timeout, and alerts `#mod-logs`.
-- `/automod status`: Inspect all 5 protection shields.
+- `/automod status`: Inspect all 5 protection shields & ignored channels.
 - `/automod toggle [filter] [enabled]`: Administrators can toggle individual protections.
+- `/automod ignore [channel] [ignored]`: Exclude specific channels from AutoMod filters.
 
 ### 9. 🔨 Comprehensive Moderation Suite (`cogs/moderation.py`)
 - `/kick [member] [reason]`: Kick members with role hierarchy validation and DM notifications.
@@ -86,7 +87,7 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 ### 12. 🪙 Virtual Server Economy & Shop (`cogs/economy.py`)
 - `/balance [member]`: Inspect personal wallet or check another member's coin balance.
 - `/richest`: View the Top 10 wealthiest server members on the economy leaderboard.
-- `/daily`: Claim 200 free coins every 24 hours with strict cooldown enforcement.
+- `/daily`: Claim 200 base coins every 24h plus a **Daily Streak Bonus** (`+25` coins/day up to `+150` at Day 7+).
 - `/work`: Work randomized career shifts (barista, coder, streamer, chef) to earn 50–150 coins (1-hour cooldown).
 - `/pay [member] [amount]`: Transfer coins securely between server members.
 - `/coinflip [bet] [choice]` & `/slots [bet]`: Double-or-nothing coin flip and 3-reel slot machine (up to 10x jackpot).
@@ -275,7 +276,7 @@ RookieBot/
 │   └── README.md        # Step-by-step Discord command tutorials (21 modules)
 ├── bot.py               # Main bot launcher and dynamic extension loader
 ├── database.py          # Asynchronous SQLite multi-tenant data layer & licensing
-├── test_bot.py          # Comprehensive 104-test automated test suite
+├── test_bot.py          # Comprehensive 108-test automated test suite
 ├── ORACLE_WEB_SETUP.md  # Free DuckDNS HTTPS + Oracle Cloud Web Dashboard guide
 ├── MONETIZATION.md      # SaaS, Stripe, and B2B Retainer playbook
 ├── Dockerfile           # Optimized production container
@@ -296,7 +297,7 @@ The bot includes an automated unit test suite that validates all 31 Cogs, 89 sla
 python test_bot.py -v
 ```
 
-All 104 test cases pass with a 100% success rate:
+All 108 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
 - ✅ 89 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)

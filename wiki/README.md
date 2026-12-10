@@ -26,7 +26,7 @@ Welcome to the official **RookieBot** documentation! Every single command, butto
 | :--- | :--- | :--- |
 | **[01. Core Moderation Suite](01-Moderation-Suite.md)** | Kicking, banning, tempbans, timeouts, message purging, slowmode & channel locking | `/kick`, `/ban`, `/tempban`, `/unban`, `/timeout`, `/untimeout`, `/clear`, `/slowmode`, `/lock`, `/unlock` |
 | **[02. Warnings & Infractions](02-Warnings-and-Infractions.md)** | Formal warnings with automatic **3 → 5 → 7** escalation & unified mod case history | `/warn`, `/warnings`, `/modlogs`, `/case`, `/delwarn`, `/clearwarns` |
-| **[03. AutoMod Protection](03-AutoMod-Protection.md)** | Anti-invite, custom word blacklist, mass-mention, anti-flood & anti-raid shields | `/automod status`, `/automod toggle`, `/automod word add`, `/automod word remove`, `/automod word list` |
+| **[03. AutoMod Protection](03-AutoMod-Protection.md)** | Anti-invite, custom word blacklist, mass-mention, anti-flood, anti-raid & ignored channels | `/automod status`, `/automod toggle`, `/automod ignore`, `/automod word add`, `/automod word remove`, `/automod word list` |
 | **[04. Verification Gate](04-Verification-Gate.md)** | 1-click green `✅ Verify` gate for new server members | `/verifysetup`, `/verifystatus`, `/verifyremove` |
 
 ### 📩 Section II: Support, Roles, Logs & Server Stats
@@ -41,7 +41,7 @@ Welcome to the official **RookieBot** documentation! Every single command, butto
 ### 📈 Section III: Leveling & Virtual Economy
 | Guide | What's Inside | Commands Covered |
 | :--- | :--- | :--- |
-| **[09. Leveling, Chat & Voice XP](09-Leveling-and-XP.md)** | Chat XP (15–25 XP/min), Voice XP (10–20/min), rank progress cards, `/xp` admin controls & milestone roles | `/rank`, `/leaderboard`, `/levelrole add`, `/levelrole list`, `/levelrole remove`, `/xp give`, `/xp set`, `/xp reset` |
+| **[09. Leveling, Chat & Voice XP](09-Leveling-and-XP.md)** | Chat XP (15–25 XP/min), Voice XP (10–20/min), rank progress cards, `/xp` admin controls & milestone roles | `/rank`, `/leaderboard`, `/levelrole add`, `/levelrole list`, `/levelrole remove`, `/xp give`, `/xp set`, `/xp reset`, `/xp ignore` |
 | **[10. Virtual Economy & Shop](10-Economy-and-Shop.md)** | Wallets, richest leaderboard, daily coins, jobs, slots, rob, shop & admin eco | `/balance`, `/richest`, `/daily`, `/work`, `/pay`, `/coinflip`, `/slots`, `/rob`, `/eco give`, `/eco take`, `/shop view`, `/shop add`, `/shop remove`, `/buy`, `/inventory` |
 
 ### 💬 Section IV: Voice, Community & Automation

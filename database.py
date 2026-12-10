@@ -349,6 +349,11 @@ def init_db_sync():
             pass
 
         try:
+            conn.execute("ALTER TABLE user_economy ADD COLUMN daily_streak INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+
+        try:
             conn.execute("ALTER TABLE sticky_messages ADD COLUMN guild_id INTEGER DEFAULT NULL")
         except sqlite3.OperationalError:
             pass
@@ -364,7 +369,24 @@ def init_db_sync():
                 winners_count INTEGER DEFAULT 1,
                 ends_at REAL,
                 is_ended INTEGER DEFAULT 0,
-                created_at REAL
+                created_at REAL,
+                required_role_id INTEGER DEFAULT NULL
+            )
+            """
+        )
+
+        try:
+            conn.execute("ALTER TABLE giveaways ADD COLUMN required_role_id INTEGER DEFAULT NULL")
+        except sqlite3.OperationalError:
+            pass
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ignored_channels (
+                guild_id INTEGER,
+                channel_id INTEGER,
+                scope TEXT,
+                PRIMARY KEY (guild_id, channel_id, scope)
             )
             """
         )
@@ -1023,41 +1045,79 @@ async def update_user_balance(guild_id: int, user_id: int, delta: int) -> int:
     return await asyncio.to_thread(_update_user_balance_sync, guild_id, user_id, delta)
 
 
+def _claim_daily_with_streak_sync(
+    guild_id: int,
+    user_id: int,
+    reward: int = 200,
+    streak_step: int = 25,
+    max_bonus: int = 150,
+    cooldown_seconds: float = 86400.0,
+) -> Tuple[bool, int, float, int, int]:
+    """Claim daily reward with streak bonus: +25 coins per consecutive day (up to +150), resets after 48h."""
+    now = time.time()
+    with _get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT balance, last_daily, COALESCE(daily_streak, 0) AS daily_streak FROM user_economy WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            conn.execute(
+                "INSERT INTO user_economy (guild_id, user_id, balance, last_daily, daily_streak) VALUES (?, ?, ?, ?, 1)",
+                (guild_id, user_id, 100 + reward, now),
+            )
+            conn.commit()
+            return True, 100 + reward, 0.0, 1, 0
+
+        balance = row["balance"]
+        last_daily = row["last_daily"] or 0.0
+        prev_streak = int(row["daily_streak"] or 0)
+        time_passed = now - last_daily
+        if time_passed < cooldown_seconds:
+            remaining = cooldown_seconds - time_passed
+            return False, balance, remaining, prev_streak, 0
+
+        # Increment streak when claimed within 48h window (2 * cooldown), else reset to Day 1
+        if last_daily > 0 and time_passed <= (cooldown_seconds * 2.0):
+            new_streak = prev_streak + 1
+        else:
+            new_streak = 1
+
+        bonus = min(max_bonus, max(0, (new_streak - 1) * streak_step))
+        new_balance = balance + reward + bonus
+        conn.execute(
+            "UPDATE user_economy SET balance = ?, last_daily = ?, daily_streak = ? WHERE guild_id = ? AND user_id = ?",
+            (new_balance, now, new_streak, guild_id, user_id),
+        )
+        conn.commit()
+        return True, new_balance, 0.0, new_streak, bonus
+
+
+async def claim_daily_with_streak(
+    guild_id: int,
+    user_id: int,
+    reward: int = 200,
+    streak_step: int = 25,
+    max_bonus: int = 150,
+    cooldown_seconds: float = 86400.0,
+) -> Tuple[bool, int, float, int, int]:
+    return await asyncio.to_thread(
+        _claim_daily_with_streak_sync, guild_id, user_id, reward, streak_step, max_bonus, cooldown_seconds
+    )
+
+
 def _claim_daily_sync(
     guild_id: int,
     user_id: int,
     reward: int = 200,
     cooldown_seconds: float = 86400.0,
 ) -> Tuple[bool, int, float]:
-    now = time.time()
-    with _get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT balance, last_daily FROM user_economy WHERE guild_id = ? AND user_id = ?",
-            (guild_id, user_id),
-        )
-        row = cursor.fetchone()
-        if not row:
-            conn.execute(
-                "INSERT INTO user_economy (guild_id, user_id, balance, last_daily) VALUES (?, ?, ?, ?)",
-                (guild_id, user_id, 100 + reward, now),
-            )
-            conn.commit()
-            return True, 100 + reward, 0.0
-
-        balance, last_daily = row["balance"], row["last_daily"]
-        time_passed = now - last_daily
-        if time_passed < cooldown_seconds:
-            remaining = cooldown_seconds - time_passed
-            return False, balance, remaining
-
-        new_balance = balance + reward
-        conn.execute(
-            "UPDATE user_economy SET balance = ?, last_daily = ? WHERE guild_id = ? AND user_id = ?",
-            (new_balance, now, guild_id, user_id),
-        )
-        conn.commit()
-        return True, new_balance, 0.0
+    claimed, new_balance, remaining, _, _ = _claim_daily_with_streak_sync(
+        guild_id, user_id, reward=reward, streak_step=0, max_bonus=0, cooldown_seconds=cooldown_seconds
+    )
+    return claimed, new_balance, remaining
 
 
 async def claim_daily(
@@ -2394,16 +2454,17 @@ def _create_giveaway_sync(
     prize: str,
     winners_count: int,
     ends_at: float,
+    required_role_id: Optional[int] = None,
 ):
     with _get_connection() as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO giveaways (
-                message_id, guild_id, channel_id, host_id, prize, winners_count, ends_at, is_ended, created_at
+                message_id, guild_id, channel_id, host_id, prize, winners_count, ends_at, is_ended, created_at, required_role_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
-            (message_id, guild_id, channel_id, host_id, prize, winners_count, ends_at, time.time()),
+            (message_id, guild_id, channel_id, host_id, prize, winners_count, ends_at, time.time(), required_role_id),
         )
         conn.commit()
 
@@ -2416,9 +2477,18 @@ async def create_giveaway(
     prize: str,
     winners_count: int,
     ends_at: float,
+    required_role_id: Optional[int] = None,
 ):
     await asyncio.to_thread(
-        _create_giveaway_sync, message_id, guild_id, channel_id, host_id, prize, winners_count, ends_at
+        _create_giveaway_sync,
+        message_id,
+        guild_id,
+        channel_id,
+        host_id,
+        prize,
+        winners_count,
+        ends_at,
+        required_role_id,
     )
 
 
@@ -3821,6 +3891,85 @@ def _get_user_profiles_map_sync(user_ids: List[int]) -> Dict[int, Dict[str, Any]
 
 async def get_user_profiles_map(user_ids: List[int]) -> Dict[int, Dict[str, Any]]:
     return await asyncio.to_thread(_get_user_profiles_map_sync, user_ids)
+
+
+# ---------------------------------------------------------------------------
+# Ignored Channels (AutoMod & XP Exceptions) & Config Export
+# ---------------------------------------------------------------------------
+
+def _set_ignored_channel_sync(guild_id: int, channel_id: int, scope: str, ignored: bool = True):
+    clean_scope = scope.strip().lower()
+    if clean_scope not in ("automod", "xp"):
+        raise ValueError(f"Unsupported ignore scope: {scope}")
+    with _get_connection() as conn:
+        if ignored:
+            conn.execute(
+                "INSERT OR IGNORE INTO ignored_channels (guild_id, channel_id, scope) VALUES (?, ?, ?)",
+                (guild_id, channel_id, clean_scope),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM ignored_channels WHERE guild_id = ? AND channel_id = ? AND scope = ?",
+                (guild_id, channel_id, clean_scope),
+            )
+        conn.commit()
+
+
+async def set_ignored_channel(guild_id: int, channel_id: int, scope: str, ignored: bool = True):
+    await asyncio.to_thread(_set_ignored_channel_sync, guild_id, channel_id, scope, ignored)
+
+
+def _get_ignored_channels_sync(guild_id: int, scope: Optional[str] = None) -> List[Dict[str, Any]]:
+    with _get_connection() as conn:
+        if scope:
+            rows = conn.execute(
+                "SELECT guild_id, channel_id, scope FROM ignored_channels WHERE guild_id = ? AND scope = ? ORDER BY channel_id ASC",
+                (guild_id, scope.strip().lower()),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT guild_id, channel_id, scope FROM ignored_channels WHERE guild_id = ? ORDER BY scope ASC, channel_id ASC",
+                (guild_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+async def get_ignored_channels(guild_id: int, scope: Optional[str] = None) -> List[Dict[str, Any]]:
+    return await asyncio.to_thread(_get_ignored_channels_sync, guild_id, scope)
+
+
+def _is_channel_ignored_sync(guild_id: int, channel_id: int, scope: str) -> bool:
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM ignored_channels WHERE guild_id = ? AND channel_id = ? AND scope = ?",
+            (guild_id, channel_id, scope.strip().lower()),
+        ).fetchone()
+        return row is not None
+
+
+async def is_channel_ignored(guild_id: int, channel_id: int, scope: str) -> bool:
+    return await asyncio.to_thread(_is_channel_ignored_sync, guild_id, channel_id, scope)
+
+
+def _export_guild_config_sync(guild_id: int) -> Dict[str, Any]:
+    """Export non-PII server settings and module configurations for JSON backup."""
+    return {
+        "guild_id": guild_id,
+        "exported_at": time.time(),
+        "settings": _get_guild_settings_sync(guild_id),
+        "bad_words": _get_bad_words_sync(guild_id),
+        "autoresponders": _get_autoresponders_sync(guild_id),
+        "autoroles": _get_autoroles_sync(guild_id),
+        "level_roles": _get_level_roles_sync(guild_id),
+        "counting": _get_counting_settings_sync(guild_id),
+        "starboard": _get_starboard_settings_sync(guild_id),
+        "schedules": _get_guild_scheduled_messages_sync(guild_id),
+        "ignored_channels": _get_ignored_channels_sync(guild_id),
+    }
+
+
+async def export_guild_config(guild_id: int) -> Dict[str, Any]:
+    return await asyncio.to_thread(_export_guild_config_sync, guild_id)
 
 
 

@@ -241,7 +241,7 @@ Starts a **restart-safe** timed giveaway saved in SQLite using `🎉` reactions!
 ### 1. Requirements & Overview
 | Property | Value |
 | :--- | :--- |
-| **Command Syntax** | `/giveaway start prize:<text> duration:<minutes> [winners:<number>]` |
+| **Command Syntax** | `/giveaway start prize:<text> duration:<minutes> [winners:<number>] [required_role:<@role>]` |
 | **Who Can Use It** | `@everyone` |
 | **Bot Needs** | `Send Messages`, `Embed Links`, `Add Reactions` |
 
@@ -249,6 +249,7 @@ Starts a **restart-safe** timed giveaway saved in SQLite using `🎉` reactions!
 * **`prize`** *(Required)*: What you are giving away (e.g., `Discord Nitro (1 Month)`).
 * **`duration`** *(Required)*: Length in **minutes** (must be `1` or more).
 * **`winners`** *(Optional)*: How many random winners to draw. Defaults to **`1`**.
+* **`required_role`** *(Optional)*: Restrict winning eligibility to members holding this role (e.g., `@Booster` or `@Verified`).
 
 ### 3. Exact Step-by-Step Process in Discord
 1. Type `/giveaway start`.

@@ -16,6 +16,8 @@ from database import (
     remove_level_role,
     reset_user_xp,
     set_user_xp,
+    set_ignored_channel,
+    is_channel_ignored,
 )
 
 
@@ -145,6 +147,8 @@ class Leveling(commands.Cog):
     async def on_message(self, message: discord.Message):
         """Grant random XP for chatting (with 60-second cooldown)."""
         if message.author.bot or not message.guild:
+            return
+        if await is_channel_ignored(message.guild.id, message.channel.id, "xp"):
             return
 
         xp_gain = random.randint(15, 25)
@@ -386,6 +390,29 @@ class Leveling(commands.Cog):
             await interaction.response.send_message(f"✅ Reset {member.mention}'s XP and level back to **Level 1 (`0 XP`)**.{role_note}")
         else:
             await interaction.response.send_message(f"ℹ️ {member.mention} had no recorded XP to reset.", ephemeral=True)
+
+    @xp_group.command(name="ignore", description="Exclude or re-enable XP gain in a specific channel")
+    @app_commands.describe(
+        channel="Text channel to exclude from XP rewards (defaults to current channel)",
+        ignored="True to disable XP in this channel, False to re-enable XP",
+    )
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def xp_ignore(
+        self,
+        interaction: discord.Interaction,
+        channel: Optional[discord.TextChannel] = None,
+        ignored: bool = True,
+    ):
+        if not interaction.guild:
+            await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
+            return
+        target = channel or interaction.channel
+        if not isinstance(target, discord.TextChannel):
+            await interaction.response.send_message("❌ Please select a text channel.", ephemeral=True)
+            return
+        await set_ignored_channel(interaction.guild.id, target.id, "xp", ignored=ignored)
+        state = "excluded from XP gain (No-XP)" if ignored else "now earning Chat XP again"
+        await interaction.response.send_message(f"✅ {target.mention} is {state}.", ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

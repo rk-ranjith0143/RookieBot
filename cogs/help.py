@@ -87,6 +87,7 @@ class HelpCategorySelect(discord.ui.Select):
                     "• `/unlock [channel]` - Restore default sending permissions.\n"
                     "• `/slowmode [seconds] [channel] [duration]` - Set channel rate limits (0 to 6h, optional auto-reset timer).\n"
                     "• `/automod status` & `/automod toggle` - Manage invite, spam, mention, word & anti-raid shields.\n"
+                    "• `/automod ignore [channel] [ignored]` - Exclude a channel from AutoMod checks.\n"
                     "• `/automod word add / remove / list` - Block custom restricted words or phrases."
                 ),
                 inline=False,
@@ -103,7 +104,7 @@ class HelpCategorySelect(discord.ui.Select):
                 value=(
                     "• `/rank [member]` - Inspect rank card with visual progress bar (Chat + Voice XP).\n"
                     "• `/leaderboard` - Top 10 most active community members.\n"
-                    "• `/xp give / set / reset` - Admin XP controls with auto role sync.\n"
+                    "• `/xp give / set / reset / ignore` - Admin XP controls, role sync & No-XP channel exceptions.\n"
                     "• `/levelrole add [level] [role]` - Reward members with roles when they reach levels.\n"
                     "• `/levelrole list` - View all level milestone rewards."
                 ),
@@ -114,7 +115,7 @@ class HelpCategorySelect(discord.ui.Select):
                 value=(
                     "• `/balance [member]` - Check your wallet or another user's balance.\n"
                     "• `/richest` - View the Top 10 wealthiest server members.\n"
-                    "• `/daily` & `/work` - Claim 200 daily coins or work shifts (50-150 coins).\n"
+                    "• `/daily` & `/work` - Claim 200+ daily coins (with streak bonuses!) or work shifts.\n"
                     "• `/pay [member] [amount]` - Send coins to another server member.\n"
                     "• `/coinflip [bet] [choice]` & `/slots [bet]` - Gamble coins & spin for jackpots.\n"
                     "• `/rob [member]` - Attempt a risky coin heist (30m cooldown).\n"
