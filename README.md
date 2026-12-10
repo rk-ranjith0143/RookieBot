@@ -5,7 +5,7 @@ An enterprise-ready, modular, multi-tenant Discord community management and util
 Engineered for 24/7 uptime, server monetization, community engagement, and multi-guild administration with SQLite async persistence and automated unit testing.
 
 > **📚 Official Command Wiki & Support Server:**
-> View complete tutorials for all 142 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
+> View complete tutorials for all 144 commands & workflows on the **[RookieBot Official Wiki](https://github.com/rk-ranjith0143/RookieBot/wiki)** *(or [wiki/README.md](wiki/README.md))*, or join our **[Official Support Server](https://discord.gg/BTsTUhSspt)**.
 
 ---
 
@@ -74,14 +74,16 @@ Engineered for 24/7 uptime, server monetization, community engagement, and multi
 - `/slowmode [seconds] [channel] [duration]`: Adjust channel rate limits from 0s up to 6 hours, with optional auto-reset timer.
 - `/lock [channel] [reason] [duration]`: Instantly lock channel sending permissions for `@everyone` with optional auto-unlock countdown.
 - `/unlock [channel]`: Restore normal channel permissions with confirmation embeds.
+- `/nick [member] [nickname]`: Change or reset a member's server nickname with hierarchy checks.
 
 ### 10. 💤 AFK Status System (`cogs/afk.py`)
-- `/afk [reason]`: Set an AFK status.
+- `/afk [reason]`: Set an AFK status with a **Missed Pings Inbox** (saves clickable jump links to who pinged you while away).
 - When mentioned in chat, the bot automatically notifies callers of your AFK status with cooldown prevention.
 - Automatically removes AFK status and greets you upon your next message.
 
 ### 11. ⏰ Reminders & Timers (`cogs/reminders.py`)
 - `/remindme [time] [message]`: Schedule timers and reminders (e.g. `30s`, `10m`, `2h`, `1d`).
+- `/reminders [cancel_id]`: List pending reminders or cancel one by ID.
 - High-efficiency background task polls SQLite and pings you when your reminder is due.
 
 ### 12. 🪙 Virtual Server Economy & Shop (`cogs/economy.py`)
@@ -276,7 +278,7 @@ RookieBot/
 │   └── README.md        # Step-by-step Discord command tutorials (21 modules)
 ├── bot.py               # Main bot launcher and dynamic extension loader
 ├── database.py          # Asynchronous SQLite multi-tenant data layer & licensing
-├── test_bot.py          # Comprehensive 108-test automated test suite
+├── test_bot.py          # Comprehensive 112-test automated test suite
 ├── ORACLE_WEB_SETUP.md  # Free DuckDNS HTTPS + Oracle Cloud Web Dashboard guide
 ├── MONETIZATION.md      # SaaS, Stripe, and B2B Retainer playbook
 ├── Dockerfile           # Optimized production container
@@ -290,16 +292,16 @@ RookieBot/
 
 ## 🧪 Automated Testing
 
-The bot includes an automated unit test suite that validates all 31 Cogs, 89 slash commands, database schema migrations, and UI components without requiring manual testing:
+The bot includes an automated unit test suite that validates all 31 Cogs, 91 slash commands, database schema migrations, and UI components without requiring manual testing:
 
 ```bash
 # Run the test suite
 python test_bot.py -v
 ```
 
-All 108 test cases pass with a 100% success rate:
+All 112 test cases pass with a 100% success rate:
 - ✅ 31 Cogs discovery & extension loading
-- ✅ 89 Slash commands registered in command tree
+- ✅ 91 Slash commands registered in command tree
 - ✅ Multi-tenant database operations (Leveling, Level Roles, AutoRole, AutoResponder, Infractions & Warnings, Verification Gate, Temp VCs, Economy Shop & Inventory, AFK, Reminders, Economy, Sticky, Starboard, Suggestions, Tags, ServerStats, Licensing)
 - ✅ AutoMod regex link interception & anti-spam detection
 - ✅ UI views & button custom IDs (Tickets, Roles, Suggestions, Premium, Help, Verification)

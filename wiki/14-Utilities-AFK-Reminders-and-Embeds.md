@@ -132,6 +132,14 @@ Schedules a persistent reminder that survives bot restarts and pings you in the 
 
 ---
 
+## 📋 `/reminders`
+
+Lists up to 15 of your upcoming pending reminders (with IDs and countdowns) or cancels one by its ID (`cancel_id:<number>`).
+
+* **Syntax:** `/reminders [cancel_id:<number>]`
+
+---
+
 ## 📝 `/embed` *(Manage Messages)*
 
 Opens an interactive Discord popup **Modal form** where staff can design and post a clean custom announcement embed without typing ugly raw code.

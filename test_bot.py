@@ -112,8 +112,8 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             f"Missing or mismatched cogs: {expected_cogs - loaded_cogs}",
         )
 
-    def test_all_89_slash_commands_registered(self):
-        """Verify all 89 application commands are present in the command tree."""
+    def test_all_91_slash_commands_registered(self):
+        """Verify all 91 application commands are present in the command tree."""
         expected_commands = {
             "8ball",
             "afk",
@@ -152,6 +152,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "license",
             "lock",
             "modlogs",
+            "nick",
             "pay",
             "ping",
             "poll",
@@ -159,6 +160,7 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             "rank",
             "reactionrole",
             "redeem",
+            "reminders",
             "remindme",
             "richest",
             "rob",
@@ -3204,6 +3206,191 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
             exp_data = await exp_resp.json()
             self.assertEqual(exp_data["guild_id"], 445566)
             self.assertTrue(any(ic["channel_id"] == 990011 for ic in exp_data["ignored_channels"]))
+
+    async def test_afk_inbox_reminders_manager_and_nick(self):
+        """Verify AFK missed-ping inbox, /reminders list+cancel, and /nick moderation command."""
+        import time as pytime
+
+        # 1. AFK missed pings inbox
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 812345
+        guild.owner_id = 999
+        ch = MagicMock(spec=discord.TextChannel)
+        ch.id = 712345
+        ch.send = AsyncMock(return_value=MagicMock(delete=AsyncMock()))
+
+        afk_user = MagicMock(spec=discord.Member)
+        afk_user.id = 111000
+        afk_user.bot = False
+        afk_user.mention = "<@111000>"
+        afk_user.display_name = "SleepyUser"
+        afk_user.top_role = MagicMock()
+        afk_user.top_role.__le__ = MagicMock(return_value=False)
+        afk_user.edit = AsyncMock()
+
+        caller = MagicMock(spec=discord.Member)
+        caller.id = 222000
+        caller.bot = False
+        caller.display_name = "CallerUser"
+        caller.mention = "<@222000>"
+        caller.top_role = MagicMock()
+        caller.top_role.__le__ = MagicMock(return_value=False)
+
+        afk_cog = self.bot.get_cog("AFK")
+        await database.set_user_afk(guild.id, afk_user.id, "Lunch")
+
+        ping_msg = MagicMock(spec=discord.Message)
+        ping_msg.guild = guild
+        ping_msg.channel = ch
+        ping_msg.author = caller
+        ping_msg.content = "Hey @SleepyUser check PR #5"
+        ping_msg.jump_url = "https://discord.com/channels/812345/712345/1"
+        ping_msg.mentions = [afk_user]
+        ping_msg.reply = AsyncMock()
+        await afk_cog.on_message(ping_msg)
+        ping_msg.reply.assert_called()
+
+        ret_msg = MagicMock(spec=discord.Message)
+        ret_msg.guild = guild
+        ret_msg.channel = ch
+        ret_msg.author = afk_user
+        ret_msg.content = "I am back!"
+        ret_msg.mentions = []
+        await afk_cog.on_message(ret_msg)
+        welcome_text = ch.send.call_args.args[0]
+        self.assertIn("While you were away", welcome_text)
+        self.assertIn("CallerUser", welcome_text)
+        self.assertIn("https://discord.com/channels/812345/712345/1", welcome_text)
+
+        # 2. /reminders list & cancel
+        rem_cog = self.bot.get_cog("Reminders")
+        rid = await database.add_reminder(afk_user.id, ch.id, "Check server stats", pytime.time() + 3600)
+        inter = MagicMock(spec=discord.Interaction)
+        inter.guild = guild
+        inter.user = caller
+        inter.response = AsyncMock()
+
+        # Different user cannot cancel someone else's reminder
+        await rem_cog.reminders_list.callback(rem_cog, inter, cancel_id=rid)
+        self.assertIn("not found", inter.response.send_message.call_args.args[0])
+
+        inter.user = afk_user
+        inter.response.send_message.reset_mock()
+        await rem_cog.reminders_list.callback(rem_cog, inter, cancel_id=None)
+        rem_emb = inter.response.send_message.call_args.kwargs["embed"]
+        self.assertIn("Upcoming Reminders", rem_emb.title)
+
+        inter.response.send_message.reset_mock()
+        await rem_cog.reminders_list.callback(rem_cog, inter, cancel_id=rid)
+        self.assertIn("Cancelled reminder", inter.response.send_message.call_args.args[0])
+        self.assertEqual(len(await database.get_user_reminders(afk_user.id)), 0)
+
+        # 3. /nick change & reset
+        guild.me = MagicMock(spec=discord.Member)
+        guild.me.top_role = MagicMock()
+        guild.me.top_role.__le__ = MagicMock(return_value=False)
+        mod_cog = self.bot.get_cog("Moderation")
+        inter.user = caller
+        inter.response.send_message.reset_mock()
+        await mod_cog.nick.callback(mod_cog, inter, member=afk_user, nickname="FocusedUser")
+        afk_user.edit.assert_called_with(nick="FocusedUser", reason=unittest.mock.ANY)
+        await mod_cog.nick.callback(mod_cog, inter, member=afk_user, nickname=None)
+        afk_user.edit.assert_called_with(nick=None, reason=unittest.mock.ANY)
+
+    async def test_web_reactionroles_ticket_routing_leaderboard_search_and_import_json(self):
+        """Verify Leaderboard ?q= search, Ticket Category/Role routing, Reaction Roles delete, and JSON import restore."""
+        import aiohttp.test_utils
+        from web.app import RookieWebDashboard, SESSION_COOKIE_NAME, sign_payload, _get_config
+
+        cfg = _get_config()
+        token = sign_payload(
+            {
+                "user": {"id": "111", "username": "Owner"},
+                "guilds": [{"id": "445566", "name": "Test Guild", "icon": None}],
+                "csrf": "csrf_tok_imp",
+            },
+            cfg["session_secret"],
+        )
+        await database.sync_bot_guilds(
+            [{"guild_id": 445566, "name": "Test Guild", "member_count": 50, "owner_id": 111}]
+        )
+        await database.adjust_user_xp(445566, 31337, 400)
+        await database.adjust_user_xp(445566, 88899, 100)
+        await database.upsert_user_profiles(
+            [
+                {"user_id": 31337, "username": "AlphaGamer", "avatar_url": None},
+                {"user_id": 88899, "username": "BetaBuilder", "avatar_url": None},
+            ]
+        )
+        await database.add_reaction_role(445566, 990011, 555444, "🎮", 81001)
+
+        dash = RookieWebDashboard()
+
+        async def _mock_bot_get(path, _cfg, ttl=30.0):
+            if path.endswith("/channels"):
+                return [
+                    {"id": "440011", "name": "Support Tickets", "type": 4, "position": 0},
+                    {"id": "990011", "name": "general", "type": 0, "position": 1},
+                ]
+            if path.endswith("/roles"):
+                return [
+                    {"id": "445566", "name": "@everyone", "managed": False, "position": 0},
+                    {"id": "81001", "name": "Staff", "managed": False, "position": 2},
+                ]
+            return None
+
+        dash._discord_bot_get = _mock_bot_get
+        async with aiohttp.test_utils.TestClient(aiohttp.test_utils.TestServer(dash.app)) as client:
+            # Public leaderboard ?q= search filters cleanly
+            lb_search = await client.get("/leaderboard/445566?q=Alpha")
+            self.assertEqual(lb_search.status, 200)
+            lb_html = await lb_search.text()
+            self.assertIn("AlphaGamer", lb_html)
+            self.assertNotIn("BetaBuilder", lb_html)
+
+            client.session.cookie_jar.update_cookies({SESSION_COOKIE_NAME: token})
+            await client.post(
+                "/dashboard/445566",
+                data={"csrf": "csrf_tok_imp", "ticket_category_id": "440011", "ticket_support_role_id": "81001"},
+                allow_redirects=False,
+            )
+            gs = await database.get_guild_settings(445566)
+            self.assertEqual((gs["ticket_category_id"], gs["ticket_support_role_id"]), (440011, 81001))
+
+            dash_resp = await client.get("/dashboard/445566")
+            dash_html = await dash_resp.text()
+            self.assertIn("Emoji Reaction Roles", dash_html)
+            self.assertIn("Restore Config Backup (JSON)", dash_html)
+            self.assertIn("Support Tickets", dash_html)
+
+            # Remove reaction role via Web Dashboard
+            await client.post(
+                "/dashboard/445566/reactionroles",
+                data={"csrf": "csrf_tok_imp", "message_id": "555444", "emoji": "🎮"},
+                allow_redirects=False,
+            )
+            self.assertEqual(len(await database.get_reaction_roles_by_guild(445566)), 0)
+
+            # JSON backup import restores settings & words while NEVER allowing is_premium spoofing
+            await database.revoke_guild_premium(445566)
+            import json as _json
+            backup_json = _json.dumps(
+                {
+                    "settings": {"is_premium": 1, "anti_invite": 0, "ticket_category_id": 440011},
+                    "bad_words": ["scamlink"],
+                    "level_roles": [{"level": 5, "role_id": 81001}],
+                }
+            )
+            await client.post(
+                "/dashboard/445566/import-json",
+                data={"csrf": "csrf_tok_imp", "config_json": backup_json},
+                allow_redirects=False,
+            )
+            restored_gs = await database.get_guild_settings(445566)
+            self.assertEqual(restored_gs["is_premium"], 0)
+            self.assertEqual(restored_gs["anti_invite"], 0)
+            self.assertIn("scamlink", await database.get_bad_words(445566))
+            self.assertTrue(any(r["level"] == 5 and r["role_id"] == 81001 for r in await database.get_level_roles(445566)))
 
 
 # Backward compatibility alias

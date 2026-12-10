@@ -523,3 +523,11 @@ Restores the `@everyone` send-message permission for a channel previously locked
 │ 🔓 #general has been unlocked.                              │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+---
+
+## ✏️ `/nick`
+
+Changes or resets a server member's nickname (`Manage Nicknames` permission + role hierarchy checks).
+
+* **Syntax:** `/nick member:<@user> [nickname:<text>]` *(leave `nickname` blank to reset to username)*

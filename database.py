@@ -1003,6 +1003,31 @@ async def delete_reminder(reminder_id: int):
     await asyncio.to_thread(_delete_reminder_sync, reminder_id)
 
 
+def _get_user_reminders_sync(user_id: int) -> List[Dict[str, Any]]:
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, user_id, channel_id, message, remind_at FROM reminders WHERE user_id = ? ORDER BY remind_at ASC",
+            (user_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+async def get_user_reminders(user_id: int) -> List[Dict[str, Any]]:
+    return await asyncio.to_thread(_get_user_reminders_sync, user_id)
+
+
+def _delete_user_reminder_sync(user_id: int, reminder_id: int) -> bool:
+    with _get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM reminders WHERE id = ? AND user_id = ?", (reminder_id, user_id))
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+async def delete_user_reminder(user_id: int, reminder_id: int) -> bool:
+    return await asyncio.to_thread(_delete_user_reminder_sync, user_id, reminder_id)
+
+
 # ---------------------------------------------------------------------------
 # Economy Database Operations
 # ---------------------------------------------------------------------------
@@ -3970,6 +3995,109 @@ def _export_guild_config_sync(guild_id: int) -> Dict[str, Any]:
 
 async def export_guild_config(guild_id: int) -> Dict[str, Any]:
     return await asyncio.to_thread(_export_guild_config_sync, guild_id)
+
+
+def _import_guild_config_sync(guild_id: int, data: Dict[str, Any]):
+    """Safely restore backed-up non-billing guild settings and module configs."""
+    if not isinstance(data, dict):
+        raise ValueError("Backup JSON must be an object.")
+
+    _SAFE_SETTINGS = (
+        "anti_invite",
+        "anti_spam",
+        "anti_mass_mention",
+        "anti_word_filter",
+        "anti_raid",
+        "welcome_channel_id",
+        "leave_channel_id",
+        "welcome_message",
+        "leave_message",
+        "mod_log_channel_id",
+        "ticket_category_id",
+        "ticket_support_role_id",
+        "ticket_transcript_channel_id",
+        "suggestion_channel_id",
+    )
+    settings_in = data.get("settings")
+    if isinstance(settings_in, dict):
+        for key in _SAFE_SETTINGS:
+            if key in settings_in:
+                val = settings_in[key]
+                if key.startswith("anti_"):
+                    val = 1 if val else 0
+                elif key.endswith("_id"):
+                    val = int(val) if isinstance(val, int) and val > 0 else None
+                else:
+                    val = str(val).strip()[:500] if val is not None else None
+                _update_guild_setting_sync(guild_id, key, val)
+
+    words_in = data.get("bad_words")
+    if isinstance(words_in, list):
+        with _get_connection() as conn:
+            conn.execute("DELETE FROM automod_badwords WHERE guild_id = ?", (guild_id,))
+            now = time.time()
+            for w in words_in[:100]:
+                clean_w = str(w).strip().lower()[:50]
+                if len(clean_w) >= 2:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO automod_badwords (guild_id, word, added_by, created_at) VALUES (?, ?, 0, ?)",
+                        (guild_id, clean_w, now),
+                    )
+            conn.commit()
+
+    autoroles_in = data.get("autoroles")
+    if isinstance(autoroles_in, dict):
+        m_id = autoroles_in.get("member_role_id")
+        b_id = autoroles_in.get("bot_role_id")
+        if m_id or b_id:
+            _set_autoroles_sync(
+                guild_id,
+                member_role_id=int(m_id) if m_id else None,
+                bot_role_id=int(b_id) if b_id else None,
+            )
+
+    lr_in = data.get("level_roles")
+    if isinstance(lr_in, list):
+        for lr in lr_in[:50]:
+            if isinstance(lr, dict) and lr.get("level") and lr.get("role_id"):
+                lvl = int(lr["level"])
+                if 1 <= lvl <= 200:
+                    _add_level_role_sync(guild_id, lvl, int(lr["role_id"]))
+
+    ic_in = data.get("ignored_channels")
+    if isinstance(ic_in, list):
+        for ic in ic_in[:100]:
+            if isinstance(ic, dict) and ic.get("channel_id") and ic.get("scope") in ("automod", "xp"):
+                _set_ignored_channel_sync(guild_id, int(ic["channel_id"]), str(ic["scope"]), ignored=True)
+
+    ar_in = data.get("autoresponders")
+    if isinstance(ar_in, list):
+        with _get_connection() as conn:
+            conn.execute("DELETE FROM autoresponders WHERE guild_id = ?", (guild_id,))
+            conn.commit()
+        for ar in ar_in[:50]:
+            if isinstance(ar, dict) and ar.get("trigger_phrase") and ar.get("response_text"):
+                _add_autoresponder_sync(
+                    guild_id,
+                    str(ar["trigger_phrase"])[:80],
+                    str(ar["response_text"])[:500],
+                    is_exact=1 if ar.get("is_exact") else 0,
+                )
+
+    cnt_in = data.get("counting")
+    if isinstance(cnt_in, dict) and cnt_in.get("channel_id"):
+        _set_counting_channel_sync(guild_id, int(cnt_in["channel_id"]), allow_math=bool(cnt_in.get("allow_math", 1)))
+
+    sb_in = data.get("starboard")
+    if isinstance(sb_in, dict) and sb_in.get("channel_id"):
+        thresh = max(1, min(25, int(sb_in.get("threshold", 3))))
+        _set_starboard_settings_sync(
+            guild_id, int(sb_in["channel_id"]), threshold=thresh, is_enabled=1 if sb_in.get("is_enabled", 1) else 0
+        )
+
+
+async def import_guild_config(guild_id: int, data: Dict[str, Any]):
+    await asyncio.to_thread(_import_guild_config_sync, guild_id, data)
 
 
 

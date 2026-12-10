@@ -1,11 +1,12 @@
 import re
 import time as time_mod
+from typing import Optional
 
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from database import add_reminder, get_due_reminders, delete_reminder
+from database import add_reminder, get_due_reminders, delete_reminder, get_user_reminders, delete_user_reminder
 
 
 def parse_time_string(time_str: str) -> int:
@@ -114,6 +115,35 @@ class Reminders(commands.Cog):
         )
         embed.set_footer(text=f"Requested by {interaction.user.display_name}")
         await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="reminders", description="View your upcoming reminders or cancel one by ID")
+    @app_commands.describe(cancel_id="Optional reminder ID to cancel before it triggers")
+    async def reminders_list(self, interaction: discord.Interaction, cancel_id: Optional[int] = None):
+        if cancel_id is not None:
+            deleted = await delete_user_reminder(interaction.user.id, cancel_id)
+            if deleted:
+                await interaction.response.send_message(f"🗑️ Cancelled reminder **#{cancel_id}**.", ephemeral=True)
+            else:
+                await interaction.response.send_message(f"❌ Reminder `#{cancel_id}` was not found.", ephemeral=True)
+            return
+
+        rows = await get_user_reminders(interaction.user.id)
+        if not rows:
+            await interaction.response.send_message("ℹ️ You have no pending reminders. Use `/remindme` to set one!", ephemeral=True)
+            return
+
+        lines = [
+            f"• **#{r['id']}** <t:{int(r['remind_at'])}:R> (<#{r['channel_id']}>) — *{r['message'][:100]}*"
+            for r in rows[:15]
+        ]
+        embed = discord.Embed(
+            title=f"⏰ Your Upcoming Reminders ({len(rows)})",
+            description="\n".join(lines),
+            color=discord.Color.blue(),
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.set_footer(text="Cancel any reminder with /reminders cancel_id:<id>")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

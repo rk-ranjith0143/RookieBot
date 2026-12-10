@@ -44,6 +44,7 @@ _DASHBOARD_ERRORS: Dict[str, str] = {
     "channel_timer_failed": "Please select a valid channel and duration/slowmode setting.",
     "invalid_ignored_channel": "Please select a valid channel and ignore scope (AutoMod or No-XP).",
     "announce_failed": "Could not send announcement embed. Choose a valid channel and enter a message.",
+    "invalid_import_json": "Invalid JSON backup file. Paste valid JSON exported from RookieBot.",
 }
 
 _AUTO_CHANNEL_PRESETS: Dict[str, tuple] = {
@@ -355,7 +356,7 @@ def _page_shell(title: str, body: str, session: Optional[Dict[str, Any]] = None,
 </head>
 <body>
   <nav class="nav">
-    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 89 Commands</span></a>
+    <a class="brand" href="/">🚀 RookieBot <span class="brand-badge">31 Cogs • 91 Commands</span></a>
     <div class="nav-links">
       <a class="btn btn-ghost" href="/commands">Commands</a>
       <a class="btn btn-ghost" href="https://github.com/rk-ranjith0143/RookieBot/wiki" target="_blank" rel="noopener">Wiki</a>
@@ -419,6 +420,8 @@ class RookieWebDashboard:
                 web.post("/dashboard/{guild_id}/ignored-channels", self.dashboard_ignored_channels_post),
                 web.post("/dashboard/{guild_id}/announce", self.dashboard_announce_post),
                 web.get("/dashboard/{guild_id}/export.json", self.dashboard_export_json),
+                web.post("/dashboard/{guild_id}/import-json", self.dashboard_import_json),
+                web.post("/dashboard/{guild_id}/reactionroles", self.dashboard_reactionroles_post),
             ]
         )
 
@@ -621,7 +624,7 @@ class RookieWebDashboard:
                 "online": is_online,
                 "guilds": int(telemetry.get("guild_count") or 0),
                 "users": int(telemetry.get("user_count") or 0),
-                "commands": int(telemetry.get("command_count") or 89),
+                "commands": int(telemetry.get("command_count") or 91),
                 "uptime_seconds": uptime_sec,
             }
         )
@@ -681,7 +684,7 @@ class RookieWebDashboard:
                 ("/unban", "Unban a user by their numeric Discord ID"),
                 ("/timeout / /untimeout", "Mute or unmute a member (up to 28 days)"),
                 ("/clear", "Bulk delete up to 100 messages (optional user filter)"),
-                ("/slowmode / /lock / /unlock", "Control channel slowmode or lock channels during raids"),
+                ("/slowmode / /lock / /unlock / /nick", "Control channel slowmode, lock channels, or manage member nicknames"),
                 ("/warn / /warnings / /delwarn / /clearwarns / /modlogs / /case", "Track warnings (3/5/7 auto-escalation) & full moderation case history"),
                 ("/automod status / toggle / ignore / word", "5 protection shields, channel exceptions & custom word blacklist"),
                 ("/verifysetup / /verifystatus / /verifyremove", "1-click green Verify button gate"),
@@ -715,7 +718,7 @@ class RookieWebDashboard:
                 ("/autoresponder add / list / delete", "Keyword auto-replies (exact or substring match)"),
                 ("/tempvc setup / /vc lock / unlock / limit / name", "Join-to-Create dynamic voice channels"),
                 ("/snipe / /editsnipe", "Recover up to 10 recent deleted or edited messages per channel"),
-                ("/remindme / /afk / /embed", "Timers, AFK auto-replies & modal announcement builder"),
+                ("/remindme / /reminders / /afk / /embed", "Timers, reminder manager, AFK missed-ping inbox & embed builder"),
                 ("/serverinfo / /userinfo / /avatar / /roll / /8ball", "Server/member diagnostics and fun utilities"),
                 ("/botinfo / /ping / /vote / /botservers / /help / !help / !ping / !sync", "Live status, latency, voting links, owner server inspector & help"),
                 ("/premium / /redeem / /license", "Free Tier overview, $1/mo Premium upgrade & license keys"),
@@ -733,7 +736,7 @@ class RookieWebDashboard:
 
         body = f"""
         <h2 style="margin-top:0;">📚 RookieBot Command Directory</h2>
-        <p class="muted" style="margin-bottom:16px;">All <strong>89 slash commands</strong> and prefix commands (<strong>142</strong> total workflows).</p>
+        <p class="muted" style="margin-bottom:16px;">All <strong>91 slash commands</strong> and prefix commands (<strong>144</strong> total workflows).</p>
         <input id="cmdFilter" type="text" placeholder="Search commands (e.g. tempban, reactionrole, slots, counting)..." oninput="filterCmds(this.value)" />
         {"".join(cards_html)}
         <script>
@@ -755,7 +758,7 @@ class RookieWebDashboard:
         telemetry = await database.get_bot_telemetry()
         guild_str = f"{telemetry['guild_count']:,}" if telemetry and telemetry.get("guild_count") else "Live"
         user_str = f"{telemetry['user_count']:,}" if telemetry and telemetry.get("user_count") else "Active"
-        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "89"
+        cmd_str = f"{telemetry['command_count']}" if telemetry and telemetry.get("command_count") else "91"
         is_recent = bool(telemetry and (time.time() - float(telemetry.get("updated_at", 0)) < 900))
         status_pill = '<span class="pill pill-green">🟢 Bot Online 24/7</span>' if is_recent else '<span class="pill pill-muted">⚡ Ready</span>'
         dash_cta = (
@@ -839,17 +842,30 @@ class RookieWebDashboard:
             for item in group
         ]
         profiles = await self._resolve_user_profiles(all_uids, cfg)
+        search_q = str(request.query.get("q", "")).strip()[:64]
+        q_lower = search_q.lower()
+
+        def _matches_user(uid: Any) -> bool:
+            if not q_lower:
+                return True
+            if q_lower in str(uid or "").lower():
+                return True
+            uid_int = _parse_guild_id(str(uid)) if uid is not None else None
+            prof = profiles.get(uid_int) if uid_int is not None else None
+            return bool(prof and q_lower in str(prof.get("username", "")).lower())
 
         def _rows(items: List[Dict[str, Any]], fmt_right, empty_msg: str) -> str:
             if not items:
                 return f'<p class="muted">{empty_msg}</p>'
             out = []
             for idx, item in enumerate(items, start=1):
-                medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(idx, f"#{idx}")
                 uid = item.get("user_id") or item.get("inviter_id")
+                if not _matches_user(uid):
+                    continue
+                medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(idx, f"#{idx}")
                 user_chip = self._render_user_chip(medal, uid, profiles)
                 out.append(f'<div class="toggle-row">{user_chip}<strong>{fmt_right(item)}</strong></div>')
-            return "".join(out)
+            return "".join(out) or f'<p class="muted">No matching members for "{_esc(search_q)}".</p>'
 
         xp_html = _rows(top_xp, lambda r: f"Lv {r['level']} ({r['xp']:,} XP)", "No XP earned yet.")
         eco_html = _rows(top_eco, lambda r: f"🪙 {r['balance']:,}", "No economy balances yet.")
@@ -872,6 +888,10 @@ class RookieWebDashboard:
             <a class="btn btn-primary" href="/dashboard/{gid:d}">⚙️ Manage Server</a>
           </div>
         </div>
+        <form method="get" action="/leaderboard/{gid:d}" style="display:flex;gap:8px;margin-bottom:18px;align-items:flex-start;">
+          <input type="search" name="q" value="{_esc(search_q)}" placeholder="🔍 Search member name or Discord ID..." style="margin-bottom:0;" />
+          <button type="submit" class="btn btn-secondary">Search</button>
+        </form>
         <div class="grid">
           <div class="card"><h3>📈 Top 10 Leveling XP</h3>{xp_html}</div>
           <div class="card"><h3>🪙 Top 10 Richest Members</h3>{eco_html}</div>
@@ -1185,6 +1205,10 @@ class RookieWebDashboard:
             [c for c in channels_raw if c.get("type") in (0, 5)],
             key=lambda c: c.get("position", 0),
         )
+        category_channels = sorted(
+            [c for c in channels_raw if c.get("type") == 4],
+            key=lambda c: c.get("position", 0),
+        )
         channel_name_map = {str(c["id"]): str(c.get("name", c["id"])) for c in text_channels if c.get("id")}
         roles_raw = await self._discord_bot_get(f"/guilds/{gid:d}/roles", cfg) or []
         assignable_roles = sorted(
@@ -1225,6 +1249,19 @@ class RookieWebDashboard:
                 opts.append(f'<option value="{_esc(rid)}"{sel}>@{_esc(role.get("name", rid))}</option>')
             if selected_id and not found:
                 opts.append(f'<option value="{int(selected_id)}" selected>Role #{int(selected_id)}</option>')
+            return "\n".join(opts)
+
+        def _category_options(selected_id: Optional[int]) -> str:
+            opts = ['<option value="">-- Not Set --</option>']
+            found = False
+            for cat in category_channels:
+                cid = str(cat["id"])
+                sel = " selected" if selected_id and str(selected_id) == cid else ""
+                if sel:
+                    found = True
+                opts.append(f'<option value="{_esc(cid)}"{sel}>📁 {_esc(cat.get("name", cid))}</option>')
+            if selected_id and not found:
+                opts.append(f'<option value="{int(selected_id)}" selected>Category #{int(selected_id)}</option>')
             return "\n".join(opts)
 
         saved_banner = '<div class="alert">✅ Settings saved to RookieBot SQLite database! Changes take effect immediately.</div>' if request.query.get("saved") == "1" else ""
@@ -1323,6 +1360,19 @@ class RookieWebDashboard:
             for ar in autoresponders
         ) or '<p class="muted">No auto-responders added yet.</p>'
 
+        rr_rows = "".join(
+            f'<div class="toggle-row" style="gap:10px;flex-wrap:wrap;">'
+            f'<div><strong>{_esc(rr["emoji"])}</strong> &rarr; '
+            f'<span class="pill pill-muted">@{_esc(role_name_map.get(str(rr["role_id"]), f"Role #{int(rr['role_id'])}"))}</span><br />'
+            f'<span class="muted">Msg #{int(rr["message_id"])} in #{_esc(channel_name_map.get(str(rr["channel_id"]), str(rr["channel_id"])))}</span></div>'
+            f'<form method="post" action="/dashboard/{gid:d}/reactionroles">'
+            f'<input type="hidden" name="csrf" value="{csrf}" />'
+            f'<input type="hidden" name="message_id" value="{int(rr["message_id"])}" />'
+            f'<input type="hidden" name="emoji" value="{_esc(rr["emoji"])}" />'
+            f'<button type="submit" class="btn btn-danger">Remove</button></form></div>'
+            for rr in reaction_roles
+        ) or '<p class="muted">No reaction role bindings configured yet. Use /reactionrole add in Discord.</p>'
+
         safe_gname = html.escape(str(guild_meta.get("name", "Server")), quote=True)
         body = f"""
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
@@ -1371,6 +1421,12 @@ class RookieWebDashboard:
 
           <label for="ticket_transcript_channel_id">Ticket Transcripts Archive Channel</label>
           <select id="ticket_transcript_channel_id" name="ticket_transcript_channel_id" data-channel-select="1">{_channel_options(gs.get('ticket_transcript_channel_id'), auto_slug='ticket-transcripts')}</select>
+
+          <label for="ticket_category_id">Support Tickets Category</label>
+          <select id="ticket_category_id" name="ticket_category_id">{_category_options(gs.get('ticket_category_id'))}</select>
+
+          <label for="ticket_support_role_id">Ticket Support Staff Role</label>
+          <select id="ticket_support_role_id" name="ticket_support_role_id">{_role_options(gs.get('ticket_support_role_id'))}</select>
 
           <label for="welcome_message">Custom Welcome Message (Variables: {{user}}, {{username}}, {{server}}, {{count}})</label>
           <input id="welcome_message" type="text" name="welcome_message" value="{_esc(gs.get('welcome_message') or '')}" placeholder="Welcome {{user}} to {{server}}!" maxlength="500" />
@@ -1573,6 +1629,24 @@ class RookieWebDashboard:
         </div>
 
         <div class="grid">
+          <div class="card">
+            <h3>🎭 Emoji Reaction Roles</h3>
+            {rr_rows}
+          </div>
+
+          <div class="card">
+            <h3>📦 Restore Config Backup (JSON)</h3>
+            <p class="muted" style="margin-top:0;">Paste JSON exported via <strong>Export Config JSON</strong> to restore shields, channels, words, auto-roles, level roles, and auto-responders.</p>
+            <form method="post" action="/dashboard/{gid:d}/import-json">
+              <input type="hidden" name="csrf" value="{csrf}" />
+              <label for="import_json_text">Configuration JSON</label>
+              <textarea id="import_json_text" name="config_json" rows="4" placeholder='{{"settings": ...}}' required></textarea>
+              <button type="submit" class="btn btn-primary">♻️ Restore Backup</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="grid">
           <div class="card"><h3>📈 Top 5 Server XP</h3>{xp_rows}</div>
           <div class="card"><h3>🪙 Top 5 Richest Wallets</h3>{eco_rows}</div>
         </div>
@@ -1630,6 +1704,11 @@ class RookieWebDashboard:
         for msg_key in ("welcome_message", "leave_message"):
             raw_msg = str(form.get(msg_key, "")).strip()[:500]
             await database.update_guild_setting(gid, msg_key, raw_msg or None)
+
+        for extra_id_key in ("ticket_category_id", "ticket_support_role_id"):
+            if extra_id_key in form:
+                raw_extra = str(form.get(extra_id_key, "")).strip()
+                await database.update_guild_setting(gid, extra_id_key, _parse_guild_id(raw_extra) if raw_extra else None)
 
         raise web.HTTPFound(f"/dashboard/{gid}?saved=1")
 
@@ -1932,6 +2011,30 @@ class RookieWebDashboard:
                 **_SECURITY_HEADERS,
             },
         )
+
+    async def dashboard_import_json(self, request: web.Request) -> web.Response:
+        """Restore non-billing server settings and module configs from exported JSON."""
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+        raw_json = str(form.get("config_json", "")).strip()
+        if not raw_json or len(raw_json) > 250_000:
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_import_json")
+        try:
+            parsed = json.loads(raw_json)
+            await database.import_guild_config(gid, parsed)
+        except (ValueError, TypeError, json.JSONDecodeError):
+            raise web.HTTPFound(f"/dashboard/{gid:d}?err=invalid_import_json")
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
+
+    async def dashboard_reactionroles_post(self, request: web.Request) -> web.Response:
+        """Remove an existing emoji reaction-role binding from the web dashboard."""
+        cfg = _get_config()
+        _, gid, form = await self._authorize_guild_post(request, cfg)
+        msg_id = _parse_guild_id(str(form.get("message_id", "")).strip())
+        emoji = str(form.get("emoji", "")).strip()[:100]
+        if msg_id is not None and emoji:
+            await database.remove_reaction_role(gid, msg_id, emoji)
+        raise web.HTTPFound(f"/dashboard/{gid:d}?saved=1")
 
 
 def create_app() -> web.Application:

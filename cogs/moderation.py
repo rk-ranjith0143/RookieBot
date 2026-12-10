@@ -672,6 +672,40 @@ class Moderation(commands.Cog):
         await target_channel.send(embed=embed)
         await interaction.response.send_message(f"🔓 {target_channel.mention} has been unlocked.", ephemeral=True)
 
+    @app_commands.command(name="nick", description="Change or reset a member's server nickname")
+    @app_commands.describe(
+        member="The member whose nickname you want to change",
+        nickname="New nickname (leave empty to reset to their Discord username)",
+    )
+    @app_commands.checks.has_permissions(manage_nicknames=True)
+    @app_commands.checks.bot_has_permissions(manage_nicknames=True)
+    async def nick(
+        self,
+        interaction: discord.Interaction,
+        member: discord.Member,
+        nickname: Optional[str] = None,
+    ):
+        guild = interaction.guild
+        if not guild:
+            await interaction.response.send_message("❌ This command must be used in a server.", ephemeral=True)
+            return
+        if member.id == guild.owner_id:
+            await interaction.response.send_message("❌ I cannot change the server owner's nickname.", ephemeral=True)
+            return
+        if interaction.user.id != guild.owner_id and member.id != interaction.user.id and interaction.user.top_role <= member.top_role:
+            await interaction.response.send_message("❌ You cannot change the nickname of someone with a role equal to or higher than yours!", ephemeral=True)
+            return
+        if guild.me.top_role <= member.top_role:
+            await interaction.response.send_message("❌ I cannot change that member's nickname due to role hierarchy.", ephemeral=True)
+            return
+
+        clean_nick = nickname.strip()[:32] if nickname and nickname.strip() else None
+        await member.edit(nick=clean_nick, reason=f"Nickname updated by {interaction.user} (ID: {interaction.user.id})")
+        if clean_nick:
+            await interaction.response.send_message(f"✏️ Changed {member.mention}'s nickname to **{clean_nick}**.", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"🔄 Reset {member.mention}'s nickname to default.", ephemeral=True)
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Moderation(bot))

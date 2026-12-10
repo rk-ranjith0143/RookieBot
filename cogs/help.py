@@ -191,13 +191,14 @@ class HelpCategorySelect(discord.ui.Select):
                     "• `/tag add` / `/tag get` / `/tag list` - Custom server tags & canned FAQ responses.\n"
                     "• `/autoresponder add` - Trigger automated replies to specific keywords.\n"
                     "• `/serverstats setup [timezone]` - Live voice counters (+ optional live clock channel).\n"
-                    "• `/remindme [time] [message]` - Scheduled timers and alerts.\n"
+                    "• `/remindme [time] [message]` & `/reminders [cancel_id]` - Set, list & cancel timers.\n"
+                    "• `/nick [member] [nickname]` - Change or reset a member's server nickname.\n"
                     "• `/ping`, `/botinfo` & `/vote` - Check latency, uptime, live stats & voting links.\n"
                     "• `/botservers [search]` - Inspect all servers where RookieBot is installed *(Bot Owner)*.\n"
                     "• `/schedule add / list / toggle / remove` - Interval or exact daily clock-time announcements.\n"
                     "• `/testwelcome [kind]` - Live preview your configured welcome or leave message.\n"
                     "• `/snipe [index]` & `/editsnipe [index]` - Recover recently deleted or edited messages.\n"
-                    "• `/afk [reason]` - Away status with mention auto-replies."
+                    "• `/afk [reason]` - Away status with mention auto-replies & missed-pings inbox."
                 ),
                 inline=False,
             )

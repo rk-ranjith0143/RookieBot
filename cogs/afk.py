@@ -1,6 +1,7 @@
 import time
 import asyncio
-from typing import Optional
+from collections import deque
+from typing import Dict, Optional, Tuple
 
 import discord
 from discord import app_commands
@@ -28,6 +29,7 @@ class AFK(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self._mention_cooldowns = {}  # (channel_id, target_user_id): last_notified_timestamp
+        self._missed_mentions: Dict[Tuple[int, int], deque] = {}  # (guild_id, user_id): deque of missed ping dicts
 
     @app_commands.command(name="afk", description="Set an AFK status that notifies members when they mention you")
     @app_commands.describe(reason="Reason for being away (e.g., studying, sleeping, eating)")
@@ -58,11 +60,19 @@ class AFK(commands.Cog):
         afk_info = await remove_user_afk(guild_id, author.id)
         if afk_info:
             time_away = format_duration(now - afk_info["afk_since"])
+            missed = list(self._missed_mentions.pop((guild_id, author.id), []))
+            missed_lines = ""
+            if missed:
+                links = "\n".join(
+                    f"• **{m['from_name']}** (<t:{int(m['at'])}:R>): [Jump to message]({m['jump_url']}) — *{m['preview']}*"
+                    for m in missed[:5]
+                )
+                missed_lines = f"\n\n📬 **While you were away ({len(missed)} ping(s)):**\n{links}"
             welcome_msg = await message.channel.send(
-                f"👋 Welcome back {author.mention}! I removed your AFK (You were away for {time_away})."
+                f"👋 Welcome back {author.mention}! I removed your AFK (You were away for {time_away}).{missed_lines}"
             )
-            # Self-delete notice after 6 seconds to keep chat clean
-            await asyncio.sleep(6)
+            # Self-delete notice after 6 seconds to keep chat clean (keep longer if missed pings shown)
+            await asyncio.sleep(15 if missed else 6)
             try:
                 await welcome_msg.delete()
             except (discord.NotFound, discord.HTTPException):
@@ -76,6 +86,16 @@ class AFK(commands.Cog):
 
                 target_afk = await get_user_afk(guild_id, member.id)
                 if target_afk:
+                    bucket = self._missed_mentions.setdefault((guild_id, member.id), deque(maxlen=10))
+                    clean_preview = (message.content or "[Attachment/Embed]").replace("\n", " ").strip()[:80]
+                    bucket.append(
+                        {
+                            "from_name": author.display_name,
+                            "jump_url": message.jump_url,
+                            "preview": clean_preview,
+                            "at": now,
+                        }
+                    )
                     # Cooldown check: don't spam multiple notices in the same channel within 10s
                     cooldown_key = (message.channel.id, member.id)
                     last_alert = self._mention_cooldowns.get(cooldown_key, 0)
