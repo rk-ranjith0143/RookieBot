@@ -1443,6 +1443,10 @@ class TestRookieBot(unittest.IsolatedAsyncioTestCase):
 
         inter.response.send_message.reset_mock()
         with patch.dict(os.environ, {"BOT_OWNER_ID": "111"}, clear=False):
+            await util.botservers.callback(util, inter, search=None)
+            self.assertIs(inter.response.send_message.call_args.kwargs.get("view"), discord.utils.MISSING)
+            self.assertIn("Installed Servers", inter.response.send_message.call_args.kwargs["embed"].title)
+
             await util.botservers.callback(util, inter, search="1001")
             emb = inter.response.send_message.call_args.kwargs["embed"]
             self.assertIn("Alpha Renamed", emb.title)

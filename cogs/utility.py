@@ -659,7 +659,7 @@ class Utility(commands.Cog):
             entries = [e for e in entries if q_lower in e["name"].lower()]
 
         pager = BotServersPaginationView(author_id=interaction.user.id, entries=entries, query_label=query)
-        view = pager if pager.total_pages > 1 else None
+        view = pager if pager.total_pages > 1 else discord.utils.MISSING
         await interaction.response.send_message(embed=pager.build_embed(), view=view, ephemeral=True)
 
 
